@@ -2,6 +2,7 @@
 name = "stationeers-ai"
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 ic10emu = { git = "https://github.com/Ryex/ic10emu.git", rev = "138492b5b5505d637e311773979c8d1bcc52c871" }

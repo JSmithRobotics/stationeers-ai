@@ -3,7 +3,10 @@ param(
     [switch]$SkipBepInEx,
     [switch]$SkipAntigravity,
     [switch]$SkipLogin,
+    [switch]$SkipCompanionDownload,
     [switch]$BuildCompanion,
+    [string]$CompanionVersion = "latest",
+    [string]$RepoSlug = "JSmithRobotics/stationeers-ai",
     [string]$BepInExVersion = "5.4.23.2"
 )
 
@@ -111,9 +114,23 @@ if ($BuildCompanion) {
 }
 
 $CompanionExe = Join-Path $RepoRoot "companion\target\release\stationeers-ai.exe"
+$InstalledCompanionExe = Join-Path $PluginsDir "stationeers-ai.exe"
 if (Test-Path $CompanionExe) {
     Copy-Item -Path $CompanionExe -Destination $PluginsDir -Force
     Write-Host "Installed stationeers-ai.exe to $PluginsDir"
+} elseif (-not $SkipCompanionDownload -and -not (Test-Path $InstalledCompanionExe)) {
+    $releaseUrl = if ($CompanionVersion -eq "latest") {
+        "https://github.com/$RepoSlug/releases/latest/download/stationeers-ai.exe"
+    } else {
+        "https://github.com/$RepoSlug/releases/download/$CompanionVersion/stationeers-ai.exe"
+    }
+    Write-Host "Downloading stationeers-ai.exe from $releaseUrl..."
+    try {
+        Invoke-WebRequest -Uri $releaseUrl -OutFile $InstalledCompanionExe -UseBasicParsing
+        Write-Host "Installed stationeers-ai.exe to $PluginsDir"
+    } catch {
+        Write-Warning "Could not download stationeers-ai.exe from $releaseUrl ($($_.Exception.Message)). You can build it locally with -BuildCompanion."
+    }
 }
 
 if (-not $SkipAntigravity) {

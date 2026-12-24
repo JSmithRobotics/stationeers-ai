@@ -20,7 +20,7 @@ In-game Stationeers IC10 assistant powered by Antigravity (`agy`) and an in-proc
   - `pedia` — Searches the live-imported `stationpedia.json` database (synced straight from your installed Stationeers client + mods via the in-game mod).
   - `mcp` — JSON-RPC 2.0 MCP stdio server automatically wired into `agy` during `/api/chat`.
 - **`mod/`** — C# BepInEx 5 + Harmony plugin scaffold targeting `net48`.
-- **`scripts/install-mod.ps1`** — Windows PowerShell helper that locates Stationeers, optionally downloads BepInEx 5 x64, builds `StationeersAiMod.dll`, installs it into `BepInEx\plugins\`, installs Antigravity CLI (`agy`) if missing, and prompts to run `agy login`.
+- **`scripts/install-mod.ps1`** — Windows PowerShell helper that locates Stationeers, optionally downloads BepInEx 5 x64, builds `StationeersAiMod.dll`, downloads `stationeers-ai.exe` from GitHub Releases (or copies/builds a local one with `-BuildCompanion`), installs both into `BepInEx\plugins\`, installs Antigravity CLI (`agy`) if missing, and prompts to run `agy login`.
 - **`SPEC.md`** — Full HTTP, simulator, and MCP tool contract.
 
 ---
@@ -100,3 +100,9 @@ After running Stationeers once with the mod installed, edit `BepInEx/config/com.
 ### Version Note
 
 `GameContextBridge.cs` hooks `Assets.Scripts.UI.InputSourceCode` with Harmony and reads/writes editor text and chip pins via defensive reflection. If a Stationeers update renames any member, check `BepInEx/LogOutput.log` for the exact warning and update the member name list in `mod/src/GameContextBridge.cs`.
+
+---
+
+## License
+
+Licensed under the [GNU General Public License v3.0 or later](LICENSE).
