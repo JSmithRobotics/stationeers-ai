@@ -67,6 +67,37 @@ namespace StationeersAiMod
             }
         }
 
+        public IEnumerator Simulate(SimulationRequest payload, Action<SimulationSummary, string> callback)
+        {
+            var json = JsonConvert.SerializeObject(payload);
+            var body = Encoding.UTF8.GetBytes(json);
+
+            using (var req = new UnityWebRequest(Url("/api/simulate"), "POST"))
+            {
+                req.uploadHandler = new UploadHandlerRaw(body);
+                req.downloadHandler = new DownloadHandlerBuffer();
+                req.SetRequestHeader("Content-Type", "application/json");
+                req.timeout = 15;
+                yield return req.SendWebRequest();
+
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    callback?.Invoke(null, req.error + " " + req.downloadHandler?.text);
+                    yield break;
+                }
+
+                try
+                {
+                    var resp = JsonConvert.DeserializeObject<SimulationSummary>(req.downloadHandler.text);
+                    callback?.Invoke(resp, null);
+                }
+                catch (Exception e)
+                {
+                    callback?.Invoke(null, e.Message);
+                }
+            }
+        }
+
         public IEnumerator SendChat(ChatRequest payload, Action<ChatResponse, string> callback)
         {
             var json = JsonConvert.SerializeObject(payload);

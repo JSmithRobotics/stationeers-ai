@@ -160,13 +160,18 @@ namespace StationeersAiMod
                 SendPrompt(_promptText.Trim());
                 _promptText = "";
             }
+            GUI.enabled = !_busy && _companionReady;
+            if (GUILayout.Button("Test", GUILayout.Width(52)))
+            {
+                RunQuickTest();
+            }
             GUI.enabled = !_syncingPedia && _companionReady;
-            if (GUILayout.Button(_syncingPedia ? "Syncing..." : "Sync Pedia", GUILayout.Width(90)))
+            if (GUILayout.Button(_syncingPedia ? "Syncing..." : "Sync Pedia", GUILayout.Width(86)))
             {
                 SyncPedia();
             }
             GUI.enabled = !_busy;
-            if (GUILayout.Button("Reset", GUILayout.Width(70)))
+            if (GUILayout.Button("Reset", GUILayout.Width(56)))
             {
                 ResetChat();
             }
@@ -240,6 +245,44 @@ namespace StationeersAiMod
             if (_availableModels.Count == 0) return;
             _selectedModelIndex = (_selectedModelIndex + delta + _availableModels.Count) % _availableModels.Count;
             Plugin.Model.Value = _availableModels[_selectedModelIndex];
+        }
+
+        private void RunQuickTest()
+        {
+            var ctx = GameContextBridge.CaptureContext();
+            var code = !string.IsNullOrWhiteSpace(ctx.Code) ? ctx.Code : _proposedCode;
+            if (string.IsNullOrWhiteSpace(code))
+            {
+                _messages.Add("[sim] No IC10 code in editor or proposal to test.");
+                return;
+            }
+
+            StartCoroutine(_client.Simulate(new SimulationRequest { Code = code, MaxTicks = 1 }, (resp, err) =>
+            {
+                if (err != null)
+                {
+                    _messages.Add($"[sim] Request failed: {err}");
+                    return;
+                }
+
+                if (resp.Ok)
+                {
+                    _messages.Add($"[sim] OK (ticks={resp.TicksExecuted}, ops={resp.OpsExecuted})");
+                }
+                else if (resp.ValidationErrors != null && resp.ValidationErrors.Count > 0)
+                {
+                    _messages.Add($"[sim] Limit error: {string.Join("; ", resp.ValidationErrors)}");
+                }
+                else if (resp.RuntimeError != null)
+                {
+                    _messages.Add($"[sim] Line {resp.RuntimeError.Line}: {resp.RuntimeError.Message}");
+                }
+                else
+                {
+                    _messages.Add("[sim] Failed.");
+                }
+                _chatScroll.y = float.MaxValue;
+            }));
         }
 
         private void SyncPedia()

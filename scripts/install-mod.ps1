@@ -1,6 +1,7 @@
 param(
     [string]$StationeersDir = "",
     [switch]$SkipBepInEx,
+    [switch]$SkipDotNet,
     [switch]$SkipAntigravity,
     [switch]$SkipLogin,
     [switch]$SkipCompanionDownload,
@@ -80,7 +81,14 @@ if (-not $SkipBepInEx -and -not (Test-Path $BepInExDll)) {
 }
 
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
-    throw ".NET SDK (dotnet) is not installed or not on PATH. Install .NET SDK to build StationeersAiMod.dll."
+    if (-not $SkipDotNet -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Write-Host ".NET SDK (dotnet) not found. Installing Microsoft.DotNet.SDK.8 via winget..."
+        winget install --id Microsoft.DotNet.SDK.8 --exact --source winget --accept-package-agreements --accept-source-agreements
+        Refresh-SessionPath
+    }
+    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+        throw ".NET SDK (dotnet) is not installed or not on PATH. Install .NET 8 SDK (or open a new PowerShell window after install) to build StationeersAiMod.dll."
+    }
 }
 
 $Csproj = Join-Path $RepoRoot "mod\StationeersAiMod.csproj"

@@ -32,6 +32,12 @@ namespace StationeersAiMod
             if (!(allPrefabsMember is IEnumerable prefabs))
             {
                 log?.LogWarning("Prefab.AllPrefabs was not found or not enumerable.");
+                const BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                var members = new List<string>();
+                foreach (var p in prefabType.GetProperties(staticFlags)) members.Add(p.Name);
+                foreach (var f in prefabType.GetFields(staticFlags)) members.Add(f.Name);
+                members.Sort();
+                log?.LogInfo($"Static members on {prefabType.FullName}: {string.Join(", ", members)}");
                 return dump;
             }
 

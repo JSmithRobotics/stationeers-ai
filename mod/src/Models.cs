@@ -82,12 +82,26 @@ namespace StationeersAiMod
         [JsonProperty("summary")] public string Summary { get; set; }
     }
 
+    public class RuntimeErrorInfo
+    {
+        [JsonProperty("line")] public int Line { get; set; }
+        [JsonProperty("message")] public string Message { get; set; }
+    }
+
+    public class SimulationRequest
+    {
+        [JsonProperty("code")] public string Code { get; set; }
+        [JsonProperty("max_ticks")] public int MaxTicks { get; set; } = 1;
+        [JsonProperty("max_ops_per_tick")] public int MaxOpsPerTick { get; set; } = 512;
+    }
+
     public class SimulationSummary
     {
         [JsonProperty("ok")] public bool Ok { get; set; }
         [JsonProperty("ticks_executed")] public int TicksExecuted { get; set; }
         [JsonProperty("ops_executed")] public int OpsExecuted { get; set; }
         [JsonProperty("validation_errors")] public List<string> ValidationErrors { get; set; }
+        [JsonProperty("runtime_error")] public RuntimeErrorInfo RuntimeError { get; set; }
     }
 
     public class ChatResponse

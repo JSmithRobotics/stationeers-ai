@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using BepInEx.Logging;
 using HarmonyLib;
@@ -8,14 +10,15 @@ namespace StationeersAiMod
 {
     /// <summary>
     /// Hooks Stationeers' IC10 editor (InputSourceCode) open/close events with Harmony and
-    /// uses defensive reflection to read/write script text and connected chip metadata.
-    /// Verify field/property names against your installed Assembly-CSharp.dll if game updates change them.
+    /// uses defensive reflection to read/write script text, connected pins, and cable network devices.
+    /// Logs discovered member names on mismatch to help keep names aligned across game updates.
     /// </summary>
     public static class GameContextBridge
     {
         private static readonly Stack<string> UndoStack = new Stack<string>();
         private static object _activeEditor;
         private static ManualLogSource _log;
+        private static bool _loggedEditorMembers;
 
         public static bool IsEditorOpen { get; private set; }
         public static bool CanUndo => UndoStack.Count > 0;
@@ -30,11 +33,48 @@ namespace StationeersAiMod
             if (editorType == null)
             {
                 log.LogWarning("Could not find type Assets.Scripts.UI.InputSourceCode; open/close hooks disabled. Use toggle hotkey.");
+                LogMatchingTypes("InputSourceCode");
                 return;
             }
 
             TryPatchPostfix(harmony, editorType, new[] { "ShowInputPanel", "Open", "Initialize" }, nameof(OnEditorOpenPostfix));
             TryPatchPostfix(harmony, editorType, new[] { "Close", "Cancel", "Submit", "HideInputPanel" }, nameof(OnEditorClosePostfix));
+        }
+
+        private static void LogMatchingTypes(string substring)
+        {
+            var matches = new List<string>();
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try
+                {
+                    foreach (var t in asm.GetTypes())
+                    {
+                        if (t.FullName != null && t.FullName.IndexOf(substring, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            matches.Add(t.FullName);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Skip assemblies that throw ReflectionTypeLoadException.
+                }
+            }
+            if (matches.Count > 0)
+            {
+                _log?.LogInfo($"Types matching '{substring}': {string.Join(", ", matches.Take(20))}");
+            }
+        }
+
+        private static void LogDeclaredMembers(Type type, string label)
+        {
+            if (type == null) return;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            var props = type.GetProperties(flags).Select(p => p.Name);
+            var fields = type.GetFields(flags).Select(f => f.Name);
+            var names = props.Concat(fields).Distinct().OrderBy(n => n).Take(40);
+            _log?.LogInfo($"{label} members on {type.FullName}: {string.Join(", ", names)}");
         }
 
         private static void TryPatchPostfix(Harmony harmony, Type targetType, string[] candidateNames, string postfixName)
@@ -50,7 +90,11 @@ namespace StationeersAiMod
                     return;
                 }
             }
+
             _log.LogWarning($"No matching method found on {targetType.FullName} for {postfixName} (tried: {string.Join(", ", candidateNames)}).");
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            var methods = targetType.GetMethods(flags).Select(m => m.Name).Distinct().OrderBy(n => n).Take(40);
+            _log.LogInfo($"Declared methods on {targetType.FullName}: {string.Join(", ", methods)}");
         }
 
         private static void OnEditorOpenPostfix(object __instance)
@@ -101,6 +145,7 @@ namespace StationeersAiMod
                 }
 
                 ReadPins(chip, ctx.Pins);
+                ReadNetworkDevices(chip, ctx.NetworkDevices);
             }
 
             return ctx;
@@ -126,6 +171,7 @@ namespace StationeersAiMod
             }
 
             _log?.LogWarning("Failed to write proposed code to InputSourceCode via reflection.");
+            LogEditorMembersOnce(_activeEditor);
             return false;
         }
 
@@ -140,6 +186,13 @@ namespace StationeersAiMod
             return WriteEditorCode(_activeEditor, previous);
         }
 
+        private static void LogEditorMembersOnce(object editor)
+        {
+            if (_loggedEditorMembers || editor == null) return;
+            _loggedEditorMembers = true;
+            LogDeclaredMembers(editor.GetType(), "Editor");
+        }
+
         private static string ReadEditorCode(object editor)
         {
             var inputField = GetMemberValue(editor, "InputField")
@@ -152,7 +205,10 @@ namespace StationeersAiMod
 
             var direct = GetMemberValue(editor, "InputString")
                          ?? GetMemberValue(editor, "SourceCode");
-            return direct as string;
+            if (direct is string ds) return ds;
+
+            LogEditorMembersOnce(editor);
+            return null;
         }
 
         private static bool WriteEditorCode(object editor, string code)
@@ -187,6 +243,51 @@ namespace StationeersAiMod
                     });
                 }
             }
+        }
+
+        private static void ReadNetworkDevices(object chip, List<NetworkDeviceInfo> target)
+        {
+            var housing = GetMemberValue(chip, "CircuitHousing")
+                          ?? GetMemberValue(chip, "ParentSlot");
+            if (housing == null) return;
+
+            var parentObj = GetMemberValue(housing, "Parent") ?? housing;
+            var network = GetMemberValue(parentObj, "DataNetwork")
+                          ?? GetMemberValue(parentObj, "CableNetwork")
+                          ?? GetMemberValue(parentObj, "Network");
+            if (network == null) return;
+
+            var listObj = GetMemberValue(network, "AllDevices")
+                          ?? GetMemberValue(network, "Devices");
+            if (!(listObj is IEnumerable devices)) return;
+
+            var counts = new Dictionary<string, NetworkDeviceInfo>();
+            foreach (var dev in devices)
+            {
+                if (dev == null) continue;
+                var prefabName = GetMemberValue(dev, "PrefabName")?.ToString() ?? "";
+                var displayName = GetMemberValue(dev, "DisplayName")?.ToString() ?? prefabName;
+                var prefabHash = GetMemberValue(dev, "PrefabHash") is int h ? h : 0;
+                if (string.IsNullOrEmpty(prefabName) && prefabHash == 0) continue;
+
+                var key = $"{prefabHash}:{prefabName}:{displayName}";
+                if (counts.TryGetValue(key, out var existing))
+                {
+                    existing.Count++;
+                }
+                else
+                {
+                    counts[key] = new NetworkDeviceInfo
+                    {
+                        Name = displayName,
+                        PrefabName = prefabName,
+                        PrefabHash = prefabHash,
+                        Count = 1
+                    };
+                }
+            }
+
+            target.AddRange(counts.Values);
         }
 
         private static object GetMemberValue(object instance, string name)
