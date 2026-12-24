@@ -1,4 +1,5 @@
 use crate::{
+    guide::get_guide,
     models::{ProposeScriptRequest, ProposeScriptResponse},
     pedia::DEFAULT_SEARCH_LIMIT,
     sim::{run_simulation, validate_limits, SimulationRequest},
@@ -54,6 +55,16 @@ fn tool_definitions() -> Value {
                         "limit": { "type": "integer", "default": 10, "minimum": 1, "maximum": 25 }
                     },
                     "required": ["query"]
+                }
+            },
+            {
+                "name": "get_ic10_guide",
+                "description": "Fetch concise Stationeers IC10 reference docs and tested idiom examples (topics: list, basics, batch, hysteresis, solar, stack, furnace, all).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "topic": { "type": "string", "default": "list", "description": "Topic name to retrieve." }
+                    }
                 }
             },
             {
@@ -173,6 +184,10 @@ async fn handle_tool_call(
                 ),
                 Err(e) => tool_text(format!("Failed to reach companion server: {e}"), true),
             }
+        }
+        "get_ic10_guide" => {
+            let topic = args.get("topic").and_then(|v| v.as_str()).unwrap_or("list");
+            tool_text(get_guide(topic), false)
         }
         "propose_script" => {
             let req: ProposeScriptRequest = match serde_json::from_value(args) {
@@ -314,7 +329,32 @@ mod tests {
         .await
         .expect("tools/list response");
         let tools = list["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn executes_get_ic10_guide_tool_call() {
+        let client = reqwest::Client::new();
+        let cfg = test_cfg();
+
+        let resp = handle_message(
+            &client,
+            &cfg,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "get_ic10_guide",
+                    "arguments": { "topic": "hysteresis" }
+                }
+            }),
+        )
+        .await
+        .expect("tools/call response");
+        assert_eq!(resp["result"]["isError"], false);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("select"));
     }
 
     #[tokio::test]

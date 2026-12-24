@@ -83,7 +83,8 @@ impl AgyRunner {
             format!(
                 "You are an expert Stationeers IC10 programmer integrated inside the game.\n\
                  Hard Stationeers IC10 limits: max 128 lines, max 52 UTF-8 bytes per line, max 512 ops per tick.\n\
-                 Workflow: use `get_game_context` if needed, call `lookup_stationpedia` to check exact prefab hashes and readable/writable LogicType/LogicSlotType fields for any device you reference, draft IC10, test it with `simulate_ic10` using realistic mock devices, fix any errors, and finish by calling `propose_script` with the final script.\n\n\
+                 Quick cheat sheet: Temperature is Kelvin (`C + 273.15`), Pressure is kPa (`1 MPa = 1000 kPa`), always `yield` in main loops, use `HASH(\"PrefabName\")` for `lb`/`sb`/`lbn`/`sbn`, prefer branchless `select`/`sgt`/`slt`.\n\
+                 Workflow: use `get_game_context` if needed, call `get_ic10_guide` for tested IC10 patterns, call `lookup_stationpedia` to check exact prefab hashes and readable/writable LogicType/LogicSlotType fields for any device you reference, draft IC10, test it with `simulate_ic10` using realistic mock devices, fix any errors, and finish by calling `propose_script` with the final script.\n\n\
                  Chip: {chip_name}\n\
                  Pins: {pins}\n\
                  Network devices: {net}\n\
