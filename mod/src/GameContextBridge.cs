@@ -58,7 +58,6 @@ namespace StationeersAiMod
                 }
                 catch
                 {
-                    // Skip assemblies that throw ReflectionTypeLoadException.
                 }
             }
             if (matches.Count > 0)
