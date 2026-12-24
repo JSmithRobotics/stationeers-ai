@@ -119,6 +119,10 @@ Request:
 
 Searches the live-imported `stationpedia.json` store by exact numeric hash, exact prefab/display name, or case-insensitive substring match against prefab name, display name, or description.
 
+### `GET /api/stationpedia/list?offset=0&limit=50&prefix=`
+
+Returns a compact paginated listing (`{ total, offset, limit, items: [{ prefab_name, prefab_hash, name }] }`) sorted by `prefab_name`, optionally filtered by case-insensitive substring match on `prefab_name` or `name`.
+
 ### `POST /api/simulate`
 
 Accepts the simulator input JSON schema and returns the simulator output JSON schema.
@@ -189,8 +193,9 @@ Used by `stationeers-ai mcp` while `agy` executes a `/api/chat` turn:
 1. `get_game_context` — Fetches the active script, chip name, error line/message, pins (`d0`–`d5`), and network devices from the companion server.
 2. `get_ic10_guide` — Returns concise IC10 reference docs and tested idiom examples (`basics`, `batch`, `hysteresis`, `solar`, `stack`, `furnace`, `all`).
 3. `lookup_stationpedia` — Searches the embedded Stationpedia prefab database for exact prefab hashes, readable/writable `LogicType` fields, `LogicSlotType` fields, modes, and slots.
-4. `simulate_ic10` — Runs `ic10emu` in-process (validating limits and executing up to `max_ticks` / `max_ops_per_tick` with optional mock `devices` and `registers`) and posts a summary back to the companion server.
-5. `propose_script` — Validates IC10 limits and records the final candidate script on the companion server so the in-game UI can preview and apply it.
+4. `list_stationpedia_prefabs` — Lists compact prefab summaries (`prefab_name`, `prefab_hash`, `name`) with pagination and optional filter.
+5. `simulate_ic10` — Runs `ic10emu` in-process (validating limits and executing up to `max_ticks` / `max_ops_per_tick` with optional mock `devices` and `registers`) and posts a summary back to the companion server.
+6. `propose_script` — Validates IC10 limits and records the final candidate script on the companion server so the in-game UI can preview and apply it.
 
 ---
 

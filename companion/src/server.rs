@@ -5,7 +5,10 @@ use crate::{
         ProposeScriptRequest, ProposeScriptResponse, ResetSessionRequest, ResetSessionResponse,
         StationpediaImportResponse, ToolCallSummary,
     },
-    pedia::{EntitySummary, StationpediaDump, StationpediaStore, DEFAULT_SEARCH_LIMIT},
+    pedia::{
+        EntityListPage, EntitySummary, StationpediaDump, StationpediaStore, DEFAULT_LIST_LIMIT,
+        DEFAULT_SEARCH_LIMIT,
+    },
     sim::{run_simulation, validate_limits, SimulationRequest, SimulationResult},
 };
 use axum::{
@@ -56,6 +59,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/models", get(models))
         .route("/api/simulate", post(simulate))
         .route("/api/stationpedia", get(stationpedia))
+        .route("/api/stationpedia/list", get(stationpedia_list))
         .route("/api/stationpedia/import", post(import_stationpedia))
         .route("/api/chat", post(chat))
         .route("/api/session/reset", post(reset_session))
@@ -104,6 +108,31 @@ async fn stationpedia(
     Query(query): Query<PediaQuery>,
 ) -> Json<Vec<EntitySummary>> {
     Json(state.pedia.search(&query.q, query.limit))
+}
+
+#[derive(Debug, Deserialize)]
+struct PediaListQuery {
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "default_pedia_list_limit")]
+    limit: usize,
+    #[serde(default)]
+    prefix: Option<String>,
+}
+
+fn default_pedia_list_limit() -> usize {
+    DEFAULT_LIST_LIMIT
+}
+
+async fn stationpedia_list(
+    State(state): State<AppState>,
+    Query(query): Query<PediaListQuery>,
+) -> Json<EntityListPage> {
+    Json(
+        state
+            .pedia
+            .list(query.offset, query.limit, query.prefix.as_deref()),
+    )
 }
 
 async fn import_stationpedia(
@@ -442,6 +471,22 @@ mod tests {
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v.as_array().unwrap().len(), 1);
+
+        let resp = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/stationpedia/list?offset=0&limit=10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["total"], 1);
+        assert_eq!(v["items"][0]["prefab_name"], "StructureCircuitHousing");
 
         let resp = app
             .clone()

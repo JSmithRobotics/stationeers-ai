@@ -1,7 +1,7 @@
 use crate::{
     guide::get_guide,
     models::{ProposeScriptRequest, ProposeScriptResponse},
-    pedia::DEFAULT_SEARCH_LIMIT,
+    pedia::{DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT},
     sim::{run_simulation, validate_limits, SimulationRequest},
 };
 use serde_json::{json, Value};
@@ -64,6 +64,18 @@ fn tool_definitions() -> Value {
                     "type": "object",
                     "properties": {
                         "topic": { "type": "string", "default": "list", "description": "Topic name to retrieve." }
+                    }
+                }
+            },
+            {
+                "name": "list_stationpedia_prefabs",
+                "description": "List available Stationpedia prefabs (compact: prefab_name, prefab_hash, name) with pagination and optional filter.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "offset": { "type": "integer", "default": 0, "minimum": 0 },
+                        "limit": { "type": "integer", "default": 50, "minimum": 1, "maximum": 100 },
+                        "prefix": { "type": "string", "description": "Optional case-insensitive filter on prefab_name or display name." }
                     }
                 }
             },
@@ -188,6 +200,39 @@ async fn handle_tool_call(
         "get_ic10_guide" => {
             let topic = args.get("topic").and_then(|v| v.as_str()).unwrap_or("list");
             tool_text(get_guide(topic), false)
+        }
+        "list_stationpedia_prefabs" => {
+            let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(DEFAULT_LIST_LIMIT);
+            let prefix = args.get("prefix").and_then(|v| v.as_str()).unwrap_or("");
+            let url = format!("{base}/api/stationpedia/list");
+            match client
+                .get(&url)
+                .query(&[
+                    ("offset", offset.to_string()),
+                    ("limit", limit.to_string()),
+                    ("prefix", prefix.to_string()),
+                ])
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => match resp.text().await {
+                    Ok(body) => tool_text(body, false),
+                    Err(e) => tool_text(
+                        format!("Failed to read Stationpedia list response: {e}"),
+                        true,
+                    ),
+                },
+                Ok(resp) => tool_text(
+                    format!("Stationpedia list request failed: HTTP {}", resp.status()),
+                    true,
+                ),
+                Err(e) => tool_text(format!("Failed to reach companion server: {e}"), true),
+            }
         }
         "propose_script" => {
             let req: ProposeScriptRequest = match serde_json::from_value(args) {
@@ -329,7 +374,7 @@ mod tests {
         .await
         .expect("tools/list response");
         let tools = list["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 5);
+        assert_eq!(tools.len(), 6);
     }
 
     #[tokio::test]

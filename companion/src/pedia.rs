@@ -3,6 +3,23 @@ use std::{collections::BTreeMap, fs, path::PathBuf, sync::RwLock};
 
 pub const DEFAULT_SEARCH_LIMIT: usize = 10;
 pub const MAX_SEARCH_LIMIT: usize = 25;
+pub const DEFAULT_LIST_LIMIT: usize = 50;
+pub const MAX_LIST_LIMIT: usize = 100;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntityListItem {
+    pub prefab_name: String,
+    pub prefab_hash: i32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntityListPage {
+    pub total: usize,
+    pub offset: usize,
+    pub limit: usize,
+    pub items: Vec<EntityListItem>,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StationpediaDump {
@@ -126,6 +143,42 @@ impl StationpediaStore {
             .cloned()
             .collect()
     }
+
+    pub fn list(&self, offset: usize, limit: usize, prefix: Option<&str>) -> EntityListPage {
+        let cap = limit.clamp(1, MAX_LIST_LIMIT);
+        let filter = prefix
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_lowercase);
+
+        let guard = self.dump.read().expect("stationpedia lock poisoned");
+        let mut items: Vec<EntityListItem> = guard
+            .entities
+            .iter()
+            .filter(|e| match &filter {
+                Some(f) => {
+                    e.prefab_name.to_lowercase().contains(f) || e.name.to_lowercase().contains(f)
+                }
+                None => true,
+            })
+            .map(|e| EntityListItem {
+                prefab_name: e.prefab_name.clone(),
+                prefab_hash: e.prefab_hash,
+                name: e.name.clone(),
+            })
+            .collect();
+
+        items.sort_by(|a, b| a.prefab_name.cmp(&b.prefab_name));
+        let total = items.len();
+        let page_items = items.into_iter().skip(offset).take(cap).collect();
+
+        EntityListPage {
+            total,
+            offset,
+            limit: cap,
+            items: page_items,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -175,5 +228,50 @@ mod tests {
         let reloaded = StationpediaStore::load_or_empty(Some(temp_path.clone()));
         assert_eq!(reloaded.count(), 1);
         let _ = fs::remove_file(&temp_path);
+    }
+
+    #[test]
+    fn lists_prefabs_with_pagination_and_filter() {
+        let store = StationpediaStore::load_or_empty(None);
+        store
+            .import(StationpediaDump {
+                game_version: "test".to_string(),
+                entities: vec![
+                    EntitySummary {
+                        prefab_name: "StructureGasSensor".to_string(),
+                        prefab_hash: 1,
+                        name: "Gas Sensor".to_string(),
+                        description: String::new(),
+                        logic_types: BTreeMap::new(),
+                        slot_logic_types: BTreeMap::new(),
+                        modes: None,
+                        slots: Vec::new(),
+                    },
+                    EntitySummary {
+                        prefab_name: "StructureAirConditioner".to_string(),
+                        prefab_hash: 2,
+                        name: "Air Conditioner".to_string(),
+                        description: String::new(),
+                        logic_types: BTreeMap::new(),
+                        slot_logic_types: BTreeMap::new(),
+                        modes: None,
+                        slots: Vec::new(),
+                    },
+                ],
+            })
+            .expect("import succeeds");
+
+        let p0 = store.list(0, 1, None);
+        assert_eq!(p0.total, 2);
+        assert_eq!(p0.items.len(), 1);
+        assert_eq!(p0.items[0].prefab_name, "StructureAirConditioner");
+
+        let p1 = store.list(1, 1, None);
+        assert_eq!(p1.items.len(), 1);
+        assert_eq!(p1.items[0].prefab_name, "StructureGasSensor");
+
+        let filtered = store.list(0, 10, Some("Gas"));
+        assert_eq!(filtered.total, 1);
+        assert_eq!(filtered.items[0].prefab_name, "StructureGasSensor");
     }
 }
