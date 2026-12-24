@@ -1,0 +1,20 @@
+[package]
+name = "stationeers-ai"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ic10emu = { git = "https://github.com/Ryex/ic10emu.git", rev = "138492b5b5505d637e311773979c8d1bcc52c871" }
+stationeers_data = { git = "https://github.com/Ryex/ic10emu.git", rev = "138492b5b5505d637e311773979c8d1bcc52c871" }
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

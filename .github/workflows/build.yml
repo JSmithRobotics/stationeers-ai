@@ -1,0 +1,44 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: companion
+      - name: Run Rust companion tests
+        run: cargo test --manifest-path companion/Cargo.toml
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: companion
+      - name: Build Windows companion binary
+        run: cargo build --release --manifest-path companion/Cargo.toml
+      - name: Upload stationeers-ai.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stationeers-ai-windows-x64
+          path: companion/target/release/stationeers-ai.exe
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: companion/target/release/stationeers-ai.exe

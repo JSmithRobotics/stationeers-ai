@@ -1,0 +1,15 @@
+# Rust
+companion/target/
+target/
+
+# .NET / BepInEx mod
+mod/bin/
+mod/obj/
+mod/Directory.Build.props
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/

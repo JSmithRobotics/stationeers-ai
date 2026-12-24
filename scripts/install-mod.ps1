@@ -1,0 +1,153 @@
+param(
+    [string]$StationeersDir = "",
+    [switch]$SkipBepInEx,
+    [switch]$SkipAntigravity,
+    [switch]$SkipLogin,
+    [switch]$BuildCompanion,
+    [string]$BepInExVersion = "5.4.23.2"
+)
+
+$ErrorActionPreference = "Stop"
+
+function Refresh-SessionPath {
+    $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
+    $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+    $env:Path = "$machinePath;$userPath"
+}
+
+function Find-StationeersDir {
+    $candidates = @(
+        "C:\Program Files (x86)\Steam\steamapps\common\Stationeers",
+        "C:\Program Files\Steam\steamapps\common\Stationeers"
+    )
+
+    $vdfCandidates = @(
+        "C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf",
+        "C:\Program Files\Steam\steamapps\libraryfolders.vdf"
+    )
+
+    foreach ($vdf in $vdfCandidates) {
+        if (Test-Path $vdf) {
+            $lines = Get-Content $vdf
+            foreach ($line in $lines) {
+                if ($line -match '"path"\s+"([^"]+)"') {
+                    $libPath = $matches[1] -replace '\\\\', '\'
+                    $candidates += (Join-Path $libPath "steamapps\common\Stationeers")
+                }
+            }
+        }
+    }
+
+    foreach ($dir in $candidates) {
+        if (Test-Path (Join-Path $dir "rocketstation.exe")) {
+            return $dir
+        }
+    }
+    return $null
+}
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+
+if ([string]::IsNullOrWhiteSpace($StationeersDir)) {
+    $StationeersDir = Find-StationeersDir
+}
+
+if ([string]::IsNullOrWhiteSpace($StationeersDir) -or -not (Test-Path (Join-Path $StationeersDir "rocketstation.exe"))) {
+    throw "Could not find Stationeers install folder. Pass -StationeersDir 'C:\Path\To\Stationeers'."
+}
+
+Write-Host "Stationeers directory: $StationeersDir"
+
+$BepInExDll = Join-Path $StationeersDir "BepInEx\core\BepInEx.dll"
+if (-not $SkipBepInEx -and -not (Test-Path $BepInExDll)) {
+    $zipName = "BepInEx_win_x64_$BepInExVersion.zip"
+    $url = "https://github.com/BepInEx/BepInEx/releases/download/v$BepInExVersion/$zipName"
+    $tempZip = Join-Path $env:TEMP $zipName
+
+    Write-Host "Downloading BepInEx $BepInExVersion from $url..."
+    Invoke-WebRequest -Uri $url -OutFile $tempZip -UseBasicParsing
+
+    Write-Host "Extracting BepInEx into $StationeersDir..."
+    Expand-Archive -Path $tempZip -DestinationPath $StationeersDir -Force
+    Remove-Item -Path $tempZip -Force
+} elseif (Test-Path $BepInExDll) {
+    Write-Host "BepInEx already installed at $BepInExDll"
+} else {
+    Write-Warning "Skipping BepInEx download; ensure BepInEx\core\BepInEx.dll exists before building."
+}
+
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    throw ".NET SDK (dotnet) is not installed or not on PATH. Install .NET SDK to build StationeersAiMod.dll."
+}
+
+$Csproj = Join-Path $RepoRoot "mod\StationeersAiMod.csproj"
+Write-Host "Building StationeersAiMod..."
+dotnet build $Csproj -c Release -p:StationeersDir="$StationeersDir"
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet build failed with exit code $LASTEXITCODE"
+}
+
+$BuiltDll = Join-Path $RepoRoot "mod\bin\Release\StationeersAiMod.dll"
+$PluginsDir = Join-Path $StationeersDir "BepInEx\plugins"
+New-Item -ItemType Directory -Force -Path $PluginsDir | Out-Null
+Copy-Item -Path $BuiltDll -Destination $PluginsDir -Force
+Write-Host "Installed StationeersAiMod.dll to $PluginsDir"
+
+if ($BuildCompanion) {
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        throw "Rust cargo is not installed or not on PATH."
+    }
+    Write-Host "Building stationeers-ai companion binary..."
+    Push-Location (Join-Path $RepoRoot "companion")
+    try {
+        cargo build --release
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo build failed with exit code $LASTEXITCODE"
+        }
+    } finally {
+        Pop-Location
+    }
+    Write-Host "Built companion binary at companion\target\release\stationeers-ai.exe"
+}
+
+$CompanionExe = Join-Path $RepoRoot "companion\target\release\stationeers-ai.exe"
+if (Test-Path $CompanionExe) {
+    Copy-Item -Path $CompanionExe -Destination $PluginsDir -Force
+    Write-Host "Installed stationeers-ai.exe to $PluginsDir"
+}
+
+if (-not $SkipAntigravity) {
+    if (-not (Get-Command agy -ErrorAction SilentlyContinue)) {
+        Write-Host "Antigravity CLI (agy) not found. Installing..."
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget install --id Google.AntigravityCLI --exact --source winget --accept-package-agreements --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "winget install failed (exit code $LASTEXITCODE); falling back to official install script..."
+                Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression
+            }
+        } else {
+            Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression
+        }
+        Refresh-SessionPath
+        if (-not (Get-Command agy -ErrorAction SilentlyContinue)) {
+            Write-Warning "agy was installed, but is not on PATH in this session yet. Open a new PowerShell window and run 'agy login'."
+        }
+    } else {
+        Write-Host "Antigravity CLI (agy) is already installed."
+    }
+}
+
+if (-not $SkipLogin -and (Get-Command agy -ErrorAction SilentlyContinue)) {
+    $reply = Read-Host "Sign in to Antigravity now using 'agy login'? [Y/n]"
+    if ([string]::IsNullOrWhiteSpace($reply) -or $reply -match '^[Yy]') {
+        agy login
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "agy login exited with code $LASTEXITCODE. You can retry later by running 'agy login'."
+        }
+    }
+}
+
+Write-Host ""
+Write-Host "Next steps:"
+Write-Host "  1. Launch Stationeers (it will auto-start stationeers-ai.exe if installed in BepInEx\plugins)."
+Write-Host "  2. Press F8 or open an IC10 editor to show the AI panel."
