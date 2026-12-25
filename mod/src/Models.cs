@@ -42,6 +42,45 @@ namespace StationeersAiMod
         [JsonProperty("models")] public List<string> Models { get; set; } = new List<string>();
     }
 
+    public class TokenUsage
+    {
+        [JsonProperty("input_tokens")] public long InputTokens { get; set; }
+        [JsonProperty("output_tokens")] public long OutputTokens { get; set; }
+        [JsonProperty("thinking_tokens")] public long ThinkingTokens { get; set; }
+        [JsonProperty("cache_read_tokens")] public long CacheReadTokens { get; set; }
+        [JsonProperty("total_tokens")] public long TotalTokens { get; set; }
+    }
+
+    public class QuotaBucket
+    {
+        [JsonProperty("id")] public string Id { get; set; } = "";
+        [JsonProperty("name")] public string Name { get; set; } = "";
+        [JsonProperty("window")] public string Window { get; set; } = "";
+        [JsonProperty("remaining_fraction")] public double RemainingFraction { get; set; }
+        [JsonProperty("description")] public string Description { get; set; } = "";
+        [JsonProperty("reset_time")] public string ResetTime { get; set; } = "";
+    }
+
+    public class QuotaGroup
+    {
+        [JsonProperty("name")] public string Name { get; set; } = "";
+        [JsonProperty("description")] public string Description { get; set; } = "";
+        [JsonProperty("buckets")] public List<QuotaBucket> Buckets { get; set; } = new List<QuotaBucket>();
+    }
+
+    public class UsageResponse
+    {
+        [JsonProperty("groups")] public List<QuotaGroup> Groups { get; set; } = new List<QuotaGroup>();
+        [JsonProperty("error")] public string Error { get; set; }
+    }
+
+    public class ProposedScript
+    {
+        [JsonProperty("title")] public string Title { get; set; } = "";
+        [JsonProperty("description")] public string Description { get; set; } = "";
+        [JsonProperty("code")] public string Code { get; set; } = "";
+    }
+
     public class PinInfo
     {
         [JsonProperty("pin")] public string Pin { get; set; }
@@ -109,8 +148,10 @@ namespace StationeersAiMod
         [JsonProperty("session_id")] public string SessionId { get; set; }
         [JsonProperty("reply")] public string Reply { get; set; }
         [JsonProperty("proposed_code")] public string ProposedCode { get; set; }
+        [JsonProperty("proposed_scripts")] public List<ProposedScript> ProposedScripts { get; set; }
         [JsonProperty("simulation")] public SimulationSummary Simulation { get; set; }
         [JsonProperty("tool_calls")] public List<ToolCallSummary> ToolCalls { get; set; }
+        [JsonProperty("usage")] public TokenUsage Usage { get; set; }
     }
 
     public class ResetSessionRequest

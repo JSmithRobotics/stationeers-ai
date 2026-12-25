@@ -44,6 +44,7 @@ namespace StationeersAiMod
         private static readonly Vector4 ColPopupBg = new Vector4(0.09f, 0.11f, 0.15f, 0.98f);
         private static readonly Vector4 ColHeader = new Vector4(0.18f, 0.23f, 0.30f, 1.00f);
         private static readonly Vector4 ColStatusOk = new Vector4(0.30f, 0.86f, 0.48f, 1.00f);
+        private static readonly Vector4 ColStatusWarn = new Vector4(0.95f, 0.74f, 0.28f, 1.00f);
         private static readonly Vector4 ColStatusErr = new Vector4(0.92f, 0.32f, 0.32f, 1.00f);
         private static bool _blockingUguiClicks;
 
@@ -52,11 +53,18 @@ namespace StationeersAiMod
         private bool _autoSyncedPedia;
         private bool _syncingPedia;
         private bool _fetchedModels;
+        private bool _fetchedUsage;
+        private bool _fetchingUsage;
         private bool _loggedScaleMetrics;
         private readonly List<string> _availableModels = new List<string>();
+        private UsageResponse _usage;
+        private string _usageError;
+        private long _sessionTokens;
+        private long _lastTurnTokens;
         private string _statusText = "Checking...";
         private string _promptText = "";
-        private string _proposedCode = "";
+        private readonly List<ProposedScript> _proposedScripts = new List<ProposedScript>();
+        private int _selectedScriptIndex;
         private bool _scrollChatToBottom;
         private float _nextHealthCheck;
         private readonly List<ChatMessageEntry> _messages = new List<ChatMessageEntry>();
@@ -262,6 +270,11 @@ namespace StationeersAiMod
                         {
                             _fetchedModels = true;
                             FetchModels();
+                        }
+                        if (!_fetchedUsage && !_fetchingUsage)
+                        {
+                            _fetchedUsage = true;
+                            FetchUsage();
                         }
                     }
                     else
@@ -473,16 +486,23 @@ namespace StationeersAiMod
                 }
                 if (!canGrow) ImGui.EndDisabled();
 
+                // --- Quota & Session Token Usage Strip ---
+                DrawUsageStrip();
+
                 ImGui.Separator();
 
                 // Compute responsive vertical layout based on current font/frame metrics
                 float lineH = ImGui.GetTextLineHeightWithSpacing();
                 float frameH = ImGui.GetFrameHeightWithSpacing();
-                bool hasCode = !string.IsNullOrEmpty(_proposedCode);
+                var activeScript = GetActiveProposedScript();
+                bool hasCode = activeScript != null && !string.IsNullOrEmpty(activeScript.Code);
+                bool hasMultipleScripts = _proposedScripts.Count > 1;
 
                 float promptHeight = Mathf.Max(lineH * 3.4f, 64f * effectiveScale);
                 float codeBlockHeight = hasCode ? Mathf.Max(lineH * 8.5f, 130f * effectiveScale) : 0f;
-                float codeReserve = hasCode ? (lineH + codeBlockHeight + frameH + 10f * effectiveScale) : 0f;
+                float scriptTabsHeight = hasMultipleScripts ? (frameH + 4f * effectiveScale) : 0f;
+                float scriptDescHeight = (hasCode && !string.IsNullOrWhiteSpace(activeScript.Description)) ? lineH : 0f;
+                float codeReserve = hasCode ? (lineH + scriptTabsHeight + scriptDescHeight + codeBlockHeight + frameH + 10f * effectiveScale) : 0f;
                 float bottomReserve = codeReserve + lineH + promptHeight + frameH + 14f * effectiveScale;
 
                 float availY = ImGui.GetContentRegionAvail().y;
@@ -493,7 +513,7 @@ namespace StationeersAiMod
                 {
                     if (_messages.Count == 0)
                     {
-                        ImGui.TextColored(ColTextMuted, "Open an IC10 editor or press F8. Ask for a script, bug fix, or device lookup.");
+                        ImGui.TextColored(ColTextMuted, "Open an IC10 editor or press F8. Ask for a script, bug fix, multi-chip system, or device lookup.");
                     }
                     else
                     {
@@ -516,11 +536,36 @@ namespace StationeersAiMod
                 }
                 ImGui.EndChild();
 
-                // --- Proposed IC10 Script ---
+                // --- Proposed IC10 Script(s) ---
                 if (hasCode)
                 {
-                    int lines = _proposedCode.Split('\n').Length;
-                    ImGui.TextColored(ColOrange, $"PROPOSED IC10 ({lines}/128 LINES)");
+                    int lines = activeScript.Code.Split('\n').Length;
+                    string headerLabel = hasMultipleScripts
+                        ? $"PROPOSED IC10 ({_selectedScriptIndex + 1}/{_proposedScripts.Count}: {activeScript.Title} - {lines}/128 LINES)"
+                        : $"PROPOSED IC10: {activeScript.Title} ({lines}/128 LINES)";
+                    ImGui.TextColored(ColOrange, headerLabel);
+
+                    if (hasMultipleScripts)
+                    {
+                        for (int i = 0; i < _proposedScripts.Count; i++)
+                        {
+                            if (i > 0) ImGui.SameLine();
+                            bool isSelected = i == _selectedScriptIndex;
+                            if (isSelected) ImGui.PushStyleColor(ImGuiCol.Button, ColOrange);
+                            string tabLabel = $"{i + 1}: {_proposedScripts[i].Title}##chipTab{i}";
+                            if (ImGui.Button(tabLabel))
+                            {
+                                _selectedScriptIndex = i;
+                                activeScript = _proposedScripts[i];
+                            }
+                            if (isSelected) ImGui.PopStyleColor();
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(activeScript.Description))
+                    {
+                        ImGui.TextColored(ColTextMuted, activeScript.Description);
+                    }
 
                     bool pushedMono = false;
                     if (TryGetConsoleMonospaceFont(out var monoFont))
@@ -531,7 +576,7 @@ namespace StationeersAiMod
 
                     try
                     {
-                        string codeCopy = _proposedCode;
+                        string codeCopy = activeScript.Code;
                         ImGui.InputTextMultiline(
                             "##proposedCode",
                             ref codeCopy,
@@ -549,9 +594,9 @@ namespace StationeersAiMod
                     ImGui.PushStyleColor(ImGuiCol.Button, ColOrange);
                     if (ImGui.Button("Apply to Editor"))
                     {
-                        if (GameContextBridge.ApplyCode(_proposedCode))
+                        if (GameContextBridge.ApplyCode(activeScript.Code))
                         {
-                            AddMessage("mod", "Applied proposed script to editor.");
+                            AddMessage("mod", $"Applied '{activeScript.Title}' to editor.");
                         }
                         else
                         {
@@ -559,6 +604,49 @@ namespace StationeersAiMod
                         }
                     }
                     ImGui.PopStyleColor();
+
+                    ImGui.SameLine();
+                    if (ImGui.Button("Save to Library"))
+                    {
+                        if (GameContextBridge.SaveScriptToLibrary(activeScript.Title, activeScript.Description, activeScript.Code, out var savedName, out var saveErr))
+                        {
+                            AddMessage("mod", $"Saved '{savedName}' to Stationeers IC10 Library.");
+                        }
+                        else
+                        {
+                            AddMessage("error", $"Failed to save '{activeScript.Title}': {saveErr}");
+                        }
+                    }
+
+                    if (hasMultipleScripts)
+                    {
+                        ImGui.SameLine();
+                        if (ImGui.Button($"Save All ({_proposedScripts.Count}) to Library"))
+                        {
+                            int savedCount = 0;
+                            var failed = new List<string>();
+                            for (int i = 0; i < _proposedScripts.Count; i++)
+                            {
+                                var s = _proposedScripts[i];
+                                if (GameContextBridge.SaveScriptToLibrary(s.Title, s.Description, s.Code, out _, out var saveErr))
+                                {
+                                    savedCount++;
+                                }
+                                else
+                                {
+                                    failed.Add($"{s.Title}: {saveErr}");
+                                }
+                            }
+                            if (savedCount > 0)
+                            {
+                                AddMessage("mod", $"Saved {savedCount}/{_proposedScripts.Count} scripts to Stationeers IC10 Library.");
+                            }
+                            if (failed.Count > 0)
+                            {
+                                AddMessage("error", $"Library save errors: {string.Join("; ", failed)}");
+                            }
+                        }
+                    }
 
                     ImGui.SameLine();
                     bool canUndo = GameContextBridge.CanUndo;
@@ -698,7 +786,18 @@ namespace StationeersAiMod
         {
             _busy = true;
             AddMessage("user", prompt);
-            var ctx = GameContextBridge.CaptureContext();
+
+            GameContext ctx;
+            try
+            {
+                ctx = GameContextBridge.CaptureContext();
+            }
+            catch (Exception e)
+            {
+                Plugin.Log?.LogWarning($"CaptureContext failed: {e}");
+                AddMessage("error", $"Failed to read editor context: {e.Message}");
+                ctx = new GameContext();
+            }
 
             StartCoroutine(_client.SendChat(new ChatRequest
             {
@@ -723,10 +822,153 @@ namespace StationeersAiMod
                     }
                 }
                 AddMessage("ai", resp.Reply);
-                if (!string.IsNullOrEmpty(resp.ProposedCode))
+                if (resp.ProposedScripts != null && resp.ProposedScripts.Count > 0)
                 {
-                    _proposedCode = resp.ProposedCode;
+                    _proposedScripts.Clear();
+                    _proposedScripts.AddRange(resp.ProposedScripts);
+                    _selectedScriptIndex = 0;
                 }
+                else if (!string.IsNullOrEmpty(resp.ProposedCode))
+                {
+                    _proposedScripts.Clear();
+                    _proposedScripts.Add(new ProposedScript
+                    {
+                        Title = "IC10_Script",
+                        Description = "",
+                        Code = resp.ProposedCode
+                    });
+                    _selectedScriptIndex = 0;
+                }
+
+                if (resp.Usage != null && resp.Usage.TotalTokens > 0)
+                {
+                    _lastTurnTokens = resp.Usage.TotalTokens;
+                    _sessionTokens += resp.Usage.TotalTokens;
+                }
+
+                if (_companionReady && !_fetchingUsage)
+                {
+                    FetchUsage();
+                }
+            }));
+        }
+
+        private ProposedScript GetActiveProposedScript()
+        {
+            if (_proposedScripts.Count == 0) return null;
+            if (_selectedScriptIndex < 0 || _selectedScriptIndex >= _proposedScripts.Count)
+            {
+                _selectedScriptIndex = 0;
+            }
+            return _proposedScripts[_selectedScriptIndex];
+        }
+
+        private void DrawUsageStrip()
+        {
+            ImGui.TextColored(ColOrange, "QUOTA");
+            ImGui.SameLine();
+
+            if (_usage != null && _usage.Groups != null && _usage.Groups.Count > 0)
+            {
+                for (int g = 0; g < _usage.Groups.Count; g++)
+                {
+                    var grp = _usage.Groups[g];
+                    if (g > 0)
+                    {
+                        ImGui.SameLine();
+                        ImGui.TextColored(ColTextMuted, "|");
+                        ImGui.SameLine();
+                    }
+
+                    string shortGroup = grp.Name.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0
+                        ? "Gemini"
+                        : (grp.Name.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0 ? "Claude" : grp.Name);
+
+                    ImGui.TextColored(ColTextMuted, shortGroup);
+
+                    if (grp.Buckets != null)
+                    {
+                        for (int b = 0; b < grp.Buckets.Count; b++)
+                        {
+                            var bucket = grp.Buckets[b];
+                            int pct = Mathf.Clamp(Mathf.RoundToInt((float)(bucket.RemainingFraction * 100.0)), 0, 100);
+                            string winLabel = string.Equals(bucket.Window, "weekly", StringComparison.OrdinalIgnoreCase) ? "Wk" : bucket.Window;
+                            Vector4 pctColor = pct >= 50 ? ColStatusOk : (pct >= 20 ? ColStatusWarn : ColStatusErr);
+
+                            ImGui.SameLine();
+                            ImGui.TextColored(pctColor, $"{winLabel} {pct}%");
+                            if (ImGui.IsItemHovered() && !string.IsNullOrWhiteSpace(bucket.Description))
+                            {
+                                ImGui.SetTooltip($"{grp.Name} - {bucket.Name}\n{bucket.Description}");
+                            }
+                        }
+                    }
+                }
+            }
+            else if (_fetchingUsage)
+            {
+                ImGui.TextColored(ColTextMuted, "loading...");
+            }
+            else if (!string.IsNullOrEmpty(_usageError))
+            {
+                ImGui.TextColored(ColStatusErr, "unavailable");
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.SetTooltip(_usageError);
+                }
+            }
+            else
+            {
+                ImGui.TextColored(ColTextMuted, "--");
+            }
+
+            if (_sessionTokens > 0)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(ColTextMuted, "|");
+                ImGui.SameLine();
+                ImGui.TextColored(ColTextMuted, $"TOK {FormatTokenCount(_sessionTokens)}");
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.SetTooltip($"Session tokens: {_sessionTokens:N0}\nLast turn: {_lastTurnTokens:N0}");
+                }
+            }
+
+            ImGui.SameLine();
+            bool canRefresh = _companionReady && !_fetchingUsage;
+            if (!canRefresh) ImGui.BeginDisabled(true);
+            if (ImGui.Button("Refresh##refreshUsage"))
+            {
+                FetchUsage();
+            }
+            if (!canRefresh) ImGui.EndDisabled();
+        }
+
+        private static string FormatTokenCount(long tokens)
+        {
+            if (tokens >= 1000000) return $"{tokens / 1000000.0:F1}M";
+            if (tokens >= 1000) return $"{tokens / 1000.0:F1}k";
+            return tokens.ToString();
+        }
+
+        private void FetchUsage()
+        {
+            _fetchingUsage = true;
+            StartCoroutine(_client.GetUsage((resp, err) =>
+            {
+                _fetchingUsage = false;
+                if (err != null)
+                {
+                    _usageError = err;
+                    return;
+                }
+                if (resp != null && !string.IsNullOrEmpty(resp.Error))
+                {
+                    _usageError = resp.Error;
+                    return;
+                }
+                _usageError = null;
+                _usage = resp;
             }));
         }
 
@@ -755,8 +997,20 @@ namespace StationeersAiMod
 
         private void RunQuickTest()
         {
-            var ctx = GameContextBridge.CaptureContext();
-            var code = !string.IsNullOrWhiteSpace(ctx.Code) ? ctx.Code : _proposedCode;
+            GameContext ctx;
+            try
+            {
+                ctx = GameContextBridge.CaptureContext();
+            }
+            catch (Exception e)
+            {
+                Plugin.Log?.LogWarning($"CaptureContext failed: {e}");
+                AddMessage("error", $"Failed to read editor context: {e.Message}");
+                return;
+            }
+
+            var active = GetActiveProposedScript();
+            var code = !string.IsNullOrWhiteSpace(ctx.Code) ? ctx.Code : (active != null ? active.Code : "");
             if (string.IsNullOrWhiteSpace(code))
             {
                 AddMessage("sim", "No IC10 code in editor or proposal to test.");
@@ -793,7 +1047,19 @@ namespace StationeersAiMod
         private void SyncPedia()
         {
             _syncingPedia = true;
-            var dump = StationpediaExporter.Export(Plugin.Log);
+            StationpediaDump dump;
+            try
+            {
+                dump = StationpediaExporter.Export(Plugin.Log);
+            }
+            catch (Exception e)
+            {
+                _syncingPedia = false;
+                Plugin.Log?.LogError($"Stationpedia export threw: {e}");
+                AddMessage("error", $"Stationpedia export failed: {e.Message}");
+                return;
+            }
+
             StartCoroutine(_client.SyncStationpedia(dump, (resp, err) =>
             {
                 _syncingPedia = false;
@@ -809,7 +1075,10 @@ namespace StationeersAiMod
         private void ResetChat()
         {
             _messages.Clear();
-            _proposedCode = "";
+            _proposedScripts.Clear();
+            _selectedScriptIndex = 0;
+            _sessionTokens = 0;
+            _lastTurnTokens = 0;
             StartCoroutine(_client.ResetSession(SessionId, (ok, err) =>
             {
                 if (ok) AddMessage("mod", "Session reset.");

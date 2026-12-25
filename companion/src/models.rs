@@ -30,6 +30,55 @@ pub struct ModelsResponse {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TokenUsage {
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub thinking_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub total_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuotaBucket {
+    pub id: String,
+    pub name: String,
+    pub window: String,
+    pub remaining_fraction: f64,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub reset_time: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuotaGroup {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub buckets: Vec<QuotaBucket>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UsageResponse {
+    pub groups: Vec<QuotaGroup>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProposedScript {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PinInfo {
     pub pin: String,
     #[serde(default)]
@@ -103,8 +152,12 @@ pub struct ChatResponse {
     pub session_id: String,
     pub reply: String,
     pub proposed_code: Option<String>,
+    #[serde(default)]
+    pub proposed_scripts: Vec<ProposedScript>,
     pub simulation: Option<SimulationResult>,
     pub tool_calls: Vec<ToolCallSummary>,
+    #[serde(default)]
+    pub usage: Option<TokenUsage>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -122,6 +175,10 @@ pub struct ResetSessionResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProposeScriptRequest {
     pub code: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
     #[serde(default)]
     pub summary: String,
 }

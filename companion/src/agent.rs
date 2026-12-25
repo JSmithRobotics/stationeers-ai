@@ -1,4 +1,4 @@
-use crate::models::GameContext;
+use crate::models::{GameContext, QuotaBucket, QuotaGroup, TokenUsage, UsageResponse};
 use serde_json::{json, Value};
 use std::{future::Future, path::PathBuf, pin::Pin, process::Stdio};
 use tokio::process::Command;
@@ -15,6 +15,7 @@ pub struct AgentTurnRequest {
 pub struct AgentTurnResult {
     pub reply: String,
     pub conversation_id: Option<String>,
+    pub usage: Option<TokenUsage>,
 }
 
 pub type AgentFuture<'a> =
@@ -27,6 +28,9 @@ pub trait AgentRunner: Send + Sync {
     }
     fn list_models(&self) -> Vec<String> {
         Vec::new()
+    }
+    fn get_usage(&self) -> UsageResponse {
+        UsageResponse::default()
     }
     fn run_turn<'a>(&'a self, req: AgentTurnRequest) -> AgentFuture<'a>;
 }
@@ -84,7 +88,7 @@ impl AgyRunner {
                 "You are an expert Stationeers IC10 programmer integrated inside the game.\n\
                  Hard Stationeers IC10 limits: max 128 lines, max 52 UTF-8 bytes per line, max 512 ops per tick.\n\
                  Quick cheat sheet: Temperature is Kelvin (`C + 273.15`), Pressure is kPa (`1 MPa = 1000 kPa`), always `yield` in main loops, use `HASH(\"PrefabName\")` for `lb`/`sb`/`lbn`/`sbn`, prefer branchless `select`/`sgt`/`slt`.\n\
-                 Workflow: use `get_game_context` if needed, call `get_ic10_guide` for tested IC10 patterns, call `lookup_stationpedia` to check exact prefab hashes and readable/writable LogicType/LogicSlotType fields for any device you reference, draft IC10, test it with `simulate_ic10` using realistic mock devices, fix any errors, and finish by calling `propose_script` with the final script.\n\n\
+                 Workflow: use `get_game_context` if needed, call `get_ic10_guide` for tested IC10 patterns, call `lookup_stationpedia` to check exact prefab hashes and readable/writable LogicType/LogicSlotType fields for any device you reference, draft IC10, test it with `simulate_ic10` using realistic mock devices, fix any errors, and finish by calling `propose_script` with the final script. For multi-chip systems, call `propose_script` once per chip with a distinct `title` and `description` so the user can save all scripts directly into their in-game Stationeers Library.\n\n\
                  Chip: {chip_name}\n\
                  Pins: {pins}\n\
                  Network devices: {net}\n\
@@ -194,6 +198,86 @@ impl AgyRunner {
         models
     }
 
+    fn parse_usage_output(stdout: &str) -> UsageResponse {
+        let trimmed = stdout.trim();
+        let val: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(e) => {
+                return UsageResponse {
+                    groups: Vec::new(),
+                    error: Some(format!("Failed to parse usage JSON: {e}")),
+                };
+            }
+        };
+
+        let mut groups = Vec::new();
+        if let Some(arr) = val
+            .pointer("/command/data/groups")
+            .and_then(|v| v.as_array())
+        {
+            for g in arr {
+                let name = g
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let description = g
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let mut buckets = Vec::new();
+                if let Some(b_arr) = g.get("buckets").and_then(|v| v.as_array()) {
+                    for b in b_arr {
+                        buckets.push(QuotaBucket {
+                            id: b
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            name: b
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            window: b
+                                .get("window")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            remaining_fraction: b
+                                .get("remaining_fraction")
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(0.0),
+                            description: b
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            reset_time: b
+                                .get("reset_time")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        });
+                    }
+                }
+                if !name.is_empty() && !buckets.is_empty() {
+                    groups.push(QuotaGroup {
+                        name,
+                        description,
+                        buckets,
+                    });
+                }
+            }
+        }
+
+        UsageResponse {
+            groups,
+            error: None,
+        }
+    }
+
     fn parse_output(stdout: &str) -> AgentTurnResult {
         let trimmed = stdout.trim();
         if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
@@ -210,14 +294,19 @@ impl AgyRunner {
                 .or_else(|| val.get("session_id"))
                 .and_then(|v| v.as_str())
                 .map(ToString::to_string);
+            let usage = val
+                .get("usage")
+                .and_then(|v| serde_json::from_value::<TokenUsage>(v.clone()).ok());
             AgentTurnResult {
                 reply,
                 conversation_id,
+                usage,
             }
         } else {
             AgentTurnResult {
                 reply: trimmed.to_string(),
                 conversation_id: None,
+                usage: None,
             }
         }
     }
@@ -248,6 +337,38 @@ impl AgentRunner for AgyRunner {
         };
 
         Self::parse_models_output(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    fn get_usage(&self) -> UsageResponse {
+        let output = match std::process::Command::new(&self.bin)
+            .arg("usage")
+            .arg("--json")
+            .output()
+        {
+            Ok(out) => out,
+            Err(e) => {
+                return UsageResponse {
+                    groups: Vec::new(),
+                    error: Some(format!("Failed to run '{} usage --json': {e}", self.bin)),
+                };
+            }
+        };
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let detail = if !stderr.trim().is_empty() {
+                stderr.trim()
+            } else {
+                stdout.trim()
+            };
+            return UsageResponse {
+                groups: Vec::new(),
+                error: Some(format!("agy usage exited with {}: {}", output.status, detail)),
+            };
+        }
+
+        Self::parse_usage_output(&String::from_utf8_lossy(&output.stdout))
     }
 
     fn run_turn<'a>(&'a self, req: AgentTurnRequest) -> AgentFuture<'a> {
@@ -318,6 +439,17 @@ ERROR: ignore me\n";
                 "claude-sonnet-5-5-medium".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn parses_agy_usage_json_output() {
+        let sample = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","description":"Gemini","buckets":[{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.82,"description":"Refreshes in 3h","reset_time":"2026-12-25T20:10:21Z"}]}]}}}"#;
+        let parsed = AgyRunner::parse_usage_output(sample);
+        assert!(parsed.error.is_none());
+        assert_eq!(parsed.groups.len(), 1);
+        assert_eq!(parsed.groups[0].name, "Gemini Models");
+        assert_eq!(parsed.groups[0].buckets[0].window, "5h");
+        assert!((parsed.groups[0].buckets[0].remaining_fraction - 0.82).abs() < 1e-6);
     }
 
     #[test]

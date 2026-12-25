@@ -2,6 +2,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using Assets.Scripts.Objects.Motherboards;
+using Assets.Scripts.Objects.Pipes;
 using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
@@ -10,10 +12,13 @@ namespace StationeersAiMod
 {
     /// <summary>
     /// Exports live prefab and logic metadata from the running Stationeers client
-    /// using defensive reflection so Stationpedia data stays matched to the installed game + mods.
+    /// so Stationpedia data stays matched to the installed game + mods.
     /// </summary>
     public static class StationpediaExporter
     {
+        private static readonly LogicType[] AllLogicTypes = (LogicType[])Enum.GetValues(typeof(LogicType));
+        private static readonly LogicSlotType[] AllLogicSlotTypes = (LogicSlotType[])Enum.GetValues(typeof(LogicSlotType));
+
         public static StationpediaDump Export(ManualLogSource log)
         {
             var dump = new StationpediaDump
@@ -32,19 +37,10 @@ namespace StationeersAiMod
             if (!(allPrefabsMember is IEnumerable prefabs))
             {
                 log?.LogWarning("Prefab.AllPrefabs was not found or not enumerable.");
-                const BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-                var members = new List<string>();
-                foreach (var p in prefabType.GetProperties(staticFlags)) members.Add(p.Name);
-                foreach (var f in prefabType.GetFields(staticFlags)) members.Add(f.Name);
-                members.Sort();
-                log?.LogInfo($"Static members on {prefabType.FullName}: {string.Join(", ", members)}");
                 return dump;
             }
 
-            var logicTypeEnum = AccessTools.TypeByName("Assets.Scripts.Objects.Motherboards.LogicType")
-                                ?? AccessTools.TypeByName("Assets.Scripts.Objects.Electrical.LogicType");
-            Array logicValues = logicTypeEnum != null ? Enum.GetValues(logicTypeEnum) : null;
-
+            int withLogic = 0;
             foreach (var prefab in prefabs)
             {
                 if (prefab == null) continue;
@@ -59,42 +55,65 @@ namespace StationeersAiMod
                     Description = GetMemberValue(prefab, "Description")?.ToString() ?? ""
                 };
 
-                if (logicValues != null)
+                if (prefab is ILogicable logicable)
                 {
-                    TryCollectLogicTypes(prefab, logicValues, entry.LogicTypes);
+                    TryCollectLogicTypes(logicable, entry);
+                    if (entry.LogicTypes.Count > 0 || entry.SlotLogicTypes.Count > 0)
+                    {
+                        withLogic++;
+                    }
                 }
 
                 dump.Entities.Add(entry);
             }
 
-            log?.LogInfo($"Exported {dump.Entities.Count} Stationpedia entities (game version {dump.GameVersion}).");
+            log?.LogInfo($"Exported {dump.Entities.Count} Stationpedia entities ({withLogic} with logic fields, game version {dump.GameVersion}).");
             return dump;
         }
 
-        private static void TryCollectLogicTypes(object prefab, Array logicValues, Dictionary<string, string> target)
+        private static void TryCollectLogicTypes(ILogicable logicable, EntitySummary entry)
         {
-            var canRead = prefab.GetType().GetMethod("CanLogicRead", BindingFlags.Instance | BindingFlags.Public);
-            var canWrite = prefab.GetType().GetMethod("CanLogicWrite", BindingFlags.Instance | BindingFlags.Public);
-            if (canRead == null && canWrite == null) return;
-
-            foreach (var lt in logicValues)
+            for (int i = 0; i < AllLogicTypes.Length; i++)
             {
+                var lt = AllLogicTypes[i];
+                if (lt == LogicType.None) continue;
+
                 bool r = false;
                 bool w = false;
-                try
-                {
-                    if (canRead != null && canRead.GetParameters().Length == 1)
-                        r = canRead.Invoke(prefab, new[] { lt }) is bool rb && rb;
-                    if (canWrite != null && canWrite.GetParameters().Length == 1)
-                        w = canWrite.Invoke(prefab, new[] { lt }) is bool wb && wb;
-                }
-                catch
-                {
-                    continue;
-                }
+                try { r = logicable.CanLogicRead(lt); } catch { }
+                try { w = logicable.CanLogicWrite(lt); } catch { }
 
                 if (!r && !w) continue;
-                target[lt.ToString()] = (r && w) ? "ReadWrite" : (r ? "Read" : "Write");
+                entry.LogicTypes[lt.ToString()] = (r && w) ? "ReadWrite" : (r ? "Read" : "Write");
+            }
+
+            int totalSlots = 0;
+            try { totalSlots = logicable.TotalSlots; } catch { }
+            if (totalSlots <= 0) return;
+
+            for (int slot = 0; slot < totalSlots && slot < 32; slot++)
+            {
+                Dictionary<string, string> slotDict = null;
+                for (int i = 0; i < AllLogicSlotTypes.Length; i++)
+                {
+                    var lst = AllLogicSlotTypes[i];
+                    if (lst == LogicSlotType.None) continue;
+
+                    bool r = false;
+                    try { r = logicable.CanLogicRead(lst, slot); } catch { }
+                    if (!r) continue;
+
+                    if (slotDict == null)
+                    {
+                        slotDict = new Dictionary<string, string>();
+                    }
+                    slotDict[lst.ToString()] = "Read";
+                }
+
+                if (slotDict != null && slotDict.Count > 0)
+                {
+                    entry.SlotLogicTypes[(uint)slot] = slotDict;
+                }
             }
         }
 

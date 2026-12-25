@@ -2,8 +2,8 @@ use crate::{
     agent::{AgentRunner, AgentTurnRequest},
     models::{
         ChatRequest, ChatResponse, GameContext, HealthResponse, ModelsResponse,
-        ProposeScriptRequest, ProposeScriptResponse, ResetSessionRequest, ResetSessionResponse,
-        StationpediaImportResponse, ToolCallSummary,
+        ProposeScriptRequest, ProposeScriptResponse, ProposedScript, ResetSessionRequest,
+        ResetSessionResponse, StationpediaImportResponse, ToolCallSummary, UsageResponse,
     },
     pedia::{
         EntityListPage, EntitySummary, StationpediaDump, StationpediaStore, DEFAULT_LIST_LIMIT,
@@ -26,6 +26,7 @@ pub struct SessionState {
     pub conversation_id: Option<String>,
     pub context: GameContext,
     pub proposed_code: Option<String>,
+    pub proposed_scripts: Vec<ProposedScript>,
     pub last_simulation: Option<SimulationResult>,
     pub tool_calls: Vec<ToolCallSummary>,
 }
@@ -57,6 +58,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/models", get(models))
+        .route("/api/usage", get(usage))
         .route("/api/simulate", post(simulate))
         .route("/api/stationpedia", get(stationpedia))
         .route("/api/stationpedia/list", get(stationpedia_list))
@@ -164,6 +166,16 @@ async fn models(
     }))
 }
 
+async fn usage(
+    State(state): State<AppState>,
+) -> Result<Json<UsageResponse>, (StatusCode, String)> {
+    let agent = state.agent.clone();
+    let resp = tokio::task::spawn_blocking(move || agent.get_usage())
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(resp))
+}
+
 async fn simulate(
     Json(req): Json<SimulationRequest>,
 ) -> Result<Json<SimulationResult>, (StatusCode, String)> {
@@ -183,6 +195,7 @@ async fn chat(
         let session = sessions.entry(session_id.clone()).or_default();
         session.context = req.context.clone();
         session.proposed_code = None;
+        session.proposed_scripts.clear();
         session.last_simulation = None;
         session.tool_calls.clear();
         session.conversation_id.clone()
@@ -201,7 +214,7 @@ async fn chat(
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
 
-    let (proposed_code, simulation, tool_calls) = {
+    let (proposed_code, proposed_scripts, simulation, tool_calls) = {
         let mut sessions = state.sessions.write().await;
         let session = sessions.entry(session_id.clone()).or_default();
         if turn.conversation_id.is_some() {
@@ -209,6 +222,7 @@ async fn chat(
         }
         (
             session.proposed_code.clone(),
+            session.proposed_scripts.clone(),
             session.last_simulation.clone(),
             session.tool_calls.clone(),
         )
@@ -218,8 +232,10 @@ async fn chat(
         session_id,
         reply: turn.reply,
         proposed_code,
+        proposed_scripts,
         simulation,
         tool_calls,
+        usage: turn.usage,
     }))
 }
 
@@ -281,13 +297,40 @@ async fn internal_propose_script(
     let line_count = req.code.lines().count();
     let mut sessions = state.sessions.write().await;
     let session = sessions.entry(session_id).or_default();
+
+    let title = if !req.title.trim().is_empty() {
+        req.title.trim().to_string()
+    } else {
+        format!("Chip {}", session.proposed_scripts.len() + 1)
+    };
+    let description = if !req.description.trim().is_empty() {
+        req.description.trim().to_string()
+    } else {
+        req.summary.trim().to_string()
+    };
+
+    let entry = ProposedScript {
+        title: title.clone(),
+        description,
+        code: req.code.clone(),
+    };
+    if let Some(existing) = session
+        .proposed_scripts
+        .iter_mut()
+        .find(|s| s.title.eq_ignore_ascii_case(&title))
+    {
+        *existing = entry;
+    } else {
+        session.proposed_scripts.push(entry);
+    }
+
     session.proposed_code = Some(req.code);
     session.tool_calls.push(ToolCallSummary {
         name: "propose_script".to_string(),
         summary: if req.summary.is_empty() {
-            format!("{line_count} lines")
+            format!("{title} ({line_count} lines)")
         } else {
-            req.summary
+            format!("{title}: {}", req.summary)
         },
     });
     Json(ProposeScriptResponse {
@@ -335,6 +378,7 @@ mod tests {
                 Ok(AgentTurnResult {
                     reply: "Proposed a tested script.".to_string(),
                     conversation_id: Some("conv-123".to_string()),
+                    usage: None,
                 })
             })
         }

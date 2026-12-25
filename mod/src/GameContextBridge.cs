@@ -1,8 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
+using System.IO;
 using System.Reflection;
+using System.Text;
+using Assets.Scripts.Objects.Electrical;
+using Assets.Scripts.Objects.Motherboards;
+using Assets.Scripts.Objects.Pipes;
+using Assets.Scripts.UI;
 using BepInEx.Logging;
 using HarmonyLib;
 
@@ -10,17 +15,15 @@ namespace StationeersAiMod
 {
     /// <summary>
     /// Hooks Stationeers' IC10 editor (InputSourceCode) open/close events with Harmony and
-    /// uses defensive reflection to read/write script text, connected pins, and cable network devices.
-    /// Logs discovered member names on mismatch to help keep names aligned across game updates.
+    /// reads/writes script text via InputSourceCode.Copy()/Paste() along with connected chip,
+    /// d0-d5 pins, and cable network devices from ProgrammableChipMotherboard.
     /// </summary>
     public static class GameContextBridge
     {
         private static readonly Stack<string> UndoStack = new Stack<string>();
-        private static object _activeEditor;
         private static ManualLogSource _log;
-        private static bool _loggedEditorMembers;
 
-        public static bool IsEditorOpen { get; private set; }
+        public static bool IsEditorOpen => IsEditorCurrentlyOpen();
         public static bool CanUndo => UndoStack.Count > 0;
 
         public static event Action EditorOpened;
@@ -29,122 +32,92 @@ namespace StationeersAiMod
         public static void ApplyHarmonyPatches(Harmony harmony, ManualLogSource log)
         {
             _log = log;
-            var editorType = AccessTools.TypeByName("Assets.Scripts.UI.InputSourceCode");
-            if (editorType == null)
+            var editorType = typeof(InputSourceCode);
+
+            TryPatchMethod(harmony, editorType, nameof(InputSourceCode.ShowInputPanel), nameof(OnEditorOpenPostfix));
+            TryPatchMethod(harmony, editorType, nameof(InputSourceCode.CancelInput), nameof(OnEditorClosePostfix));
+            TryPatchMethod(harmony, editorType, nameof(InputSourceCode.SubmitInput), nameof(OnEditorClosePostfix));
+        }
+
+        private static void TryPatchMethod(Harmony harmony, Type targetType, string methodName, string postfixName)
+        {
+            var method = AccessTools.Method(targetType, methodName);
+            if (method == null)
             {
-                log.LogWarning("Could not find type Assets.Scripts.UI.InputSourceCode; open/close hooks disabled. Use toggle hotkey.");
-                LogMatchingTypes("InputSourceCode");
+                _log?.LogWarning($"Could not find {targetType.FullName}.{methodName}");
                 return;
             }
 
-            TryPatchPostfix(harmony, editorType, new[] { "ShowInputPanel", "Open", "Initialize" }, nameof(OnEditorOpenPostfix));
-            TryPatchPostfix(harmony, editorType, new[] { "Close", "Cancel", "Submit", "HideInputPanel" }, nameof(OnEditorClosePostfix));
-        }
-
-        private static void LogMatchingTypes(string substring)
-        {
-            var matches = new List<string>();
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                try
-                {
-                    foreach (var t in asm.GetTypes())
-                    {
-                        if (t.FullName != null && t.FullName.IndexOf(substring, StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            matches.Add(t.FullName);
-                        }
-                    }
-                }
-                catch
-                {
-                }
-            }
-            if (matches.Count > 0)
-            {
-                _log?.LogInfo($"Types matching '{substring}': {string.Join(", ", matches.Take(20))}");
-            }
-        }
-
-        private static void LogDeclaredMembers(Type type, string label)
-        {
-            if (type == null) return;
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-            var props = type.GetProperties(flags).Select(p => p.Name);
-            var fields = type.GetFields(flags).Select(f => f.Name);
-            var names = props.Concat(fields).Distinct().OrderBy(n => n).Take(40);
-            _log?.LogInfo($"{label} members on {type.FullName}: {string.Join(", ", names)}");
-        }
-
-        private static void TryPatchPostfix(Harmony harmony, Type targetType, string[] candidateNames, string postfixName)
-        {
             var postfix = typeof(GameContextBridge).GetMethod(postfixName, BindingFlags.Static | BindingFlags.NonPublic);
-            foreach (var name in candidateNames)
-            {
-                var method = AccessTools.Method(targetType, name);
-                if (method != null)
-                {
-                    harmony.Patch(method, postfix: new HarmonyMethod(postfix));
-                    _log.LogInfo($"Hooked {targetType.FullName}.{name}");
-                    return;
-                }
-            }
-
-            _log.LogWarning($"No matching method found on {targetType.FullName} for {postfixName} (tried: {string.Join(", ", candidateNames)}).");
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-            var methods = targetType.GetMethods(flags).Select(m => m.Name).Distinct().OrderBy(n => n).Take(40);
-            _log.LogInfo($"Declared methods on {targetType.FullName}: {string.Join(", ", methods)}");
+            harmony.Patch(method, postfix: new HarmonyMethod(postfix));
+            _log?.LogInfo($"Hooked {targetType.FullName}.{methodName}");
         }
 
-        private static void OnEditorOpenPostfix(object __instance)
+        private static void OnEditorOpenPostfix()
         {
-            _activeEditor = __instance;
-            IsEditorOpen = true;
             EditorOpened?.Invoke();
         }
 
         private static void OnEditorClosePostfix()
         {
-            IsEditorOpen = false;
-            _activeEditor = null;
             EditorClosed?.Invoke();
+        }
+
+        private static bool IsEditorCurrentlyOpen()
+        {
+            try
+            {
+                var inst = InputSourceCode.Instance;
+                if (inst == null) return false;
+                return inst.IsVisible || InputSourceCode.InputState == InputPanelState.Waiting;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public static GameContext CaptureContext()
         {
             var ctx = new GameContext();
-            if (_activeEditor == null)
+            var editor = InputSourceCode.Instance;
+            if (editor == null)
             {
                 return ctx;
             }
 
-            ctx.Code = ReadEditorCode(_activeEditor) ?? "";
-
-            var chip = GetMemberValue(_activeEditor, "ProgrammableChip")
-                       ?? GetMemberValue(_activeEditor, "Chip");
-            if (chip != null)
+            if (IsEditorCurrentlyOpen())
             {
-                var displayName = GetMemberValue(chip, "DisplayName")?.ToString();
-                if (!string.IsNullOrEmpty(displayName))
+                try
                 {
-                    ctx.ChipName = displayName;
+                    ctx.Code = InputSourceCode.Copy() ?? "";
                 }
-
-                var errorLineObj = GetMemberValue(chip, "ErrorLineNumber")
-                                   ?? GetMemberValue(chip, "ErrorLine");
-                if (errorLineObj is int lineIdx)
+                catch (Exception e)
                 {
-                    ctx.ErrorLine = lineIdx;
+                    _log?.LogWarning($"InputSourceCode.Copy() failed: {e.Message}");
                 }
+            }
 
-                var errorMsg = GetMemberValue(chip, "ErrorMessage")?.ToString();
-                if (!string.IsNullOrEmpty(errorMsg))
+            try
+            {
+                var pcm = editor.PCM;
+                if (pcm != null)
                 {
-                    ctx.ErrorMessage = errorMsg;
-                }
+                    if (string.IsNullOrEmpty(ctx.Code))
+                    {
+                        var pcmCode = pcm.GetSourceCode();
+                        if (!string.IsNullOrEmpty(pcmCode))
+                        {
+                            ctx.Code = pcmCode;
+                        }
+                    }
 
-                ReadPins(chip, ctx.Pins);
-                ReadNetworkDevices(chip, ctx.NetworkDevices);
+                    ReadMotherboardContext(pcm, ctx);
+                }
+            }
+            catch (Exception e)
+            {
+                _log?.LogWarning($"Failed to inspect ProgrammableChipMotherboard context: {e.Message}");
             }
 
             return ctx;
@@ -152,105 +125,251 @@ namespace StationeersAiMod
 
         public static bool ApplyCode(string newCode)
         {
-            if (_activeEditor == null)
+            if (!IsEditorCurrentlyOpen())
             {
-                _log?.LogWarning("Cannot apply code: no active IC10 editor instance.");
+                _log?.LogWarning("Cannot apply code: IC10 editor is not currently open.");
                 return false;
             }
 
-            var current = ReadEditorCode(_activeEditor);
-            if (current != null)
+            try
             {
-                UndoStack.Push(current);
-            }
+                var current = InputSourceCode.Copy();
+                if (current != null)
+                {
+                    UndoStack.Push(current);
+                }
 
-            if (WriteEditorCode(_activeEditor, newCode))
-            {
+                InputSourceCode.Paste(newCode ?? "");
                 return true;
             }
-
-            _log?.LogWarning("Failed to write proposed code to InputSourceCode via reflection.");
-            LogEditorMembersOnce(_activeEditor);
-            return false;
+            catch (Exception e)
+            {
+                _log?.LogWarning($"InputSourceCode.Paste() failed: {e.Message}");
+                return false;
+            }
         }
 
         public static bool UndoApply()
         {
-            if (_activeEditor == null || UndoStack.Count == 0)
+            if (!IsEditorCurrentlyOpen() || UndoStack.Count == 0)
             {
                 return false;
             }
 
             var previous = UndoStack.Pop();
-            return WriteEditorCode(_activeEditor, previous);
-        }
-
-        private static void LogEditorMembersOnce(object editor)
-        {
-            if (_loggedEditorMembers || editor == null) return;
-            _loggedEditorMembers = true;
-            LogDeclaredMembers(editor.GetType(), "Editor");
-        }
-
-        private static string ReadEditorCode(object editor)
-        {
-            var inputField = GetMemberValue(editor, "InputField")
-                             ?? GetMemberValue(editor, "SourceCodeInput");
-            if (inputField != null)
+            try
             {
-                var text = GetMemberValue(inputField, "text");
-                if (text is string s) return s;
-            }
-
-            var direct = GetMemberValue(editor, "InputString")
-                         ?? GetMemberValue(editor, "SourceCode");
-            if (direct is string ds) return ds;
-
-            LogEditorMembersOnce(editor);
-            return null;
-        }
-
-        private static bool WriteEditorCode(object editor, string code)
-        {
-            var inputField = GetMemberValue(editor, "InputField")
-                             ?? GetMemberValue(editor, "SourceCodeInput");
-            if (inputField != null && SetMemberValue(inputField, "text", code))
-            {
+                InputSourceCode.Paste(previous ?? "");
                 return true;
             }
-
-            return SetMemberValue(editor, "InputString", code)
-                   || SetMemberValue(editor, "SourceCode", code);
+            catch (Exception e)
+            {
+                _log?.LogWarning($"Undo InputSourceCode.Paste() failed: {e.Message}");
+                return false;
+            }
         }
 
-        private static void ReadPins(object chip, List<PinInfo> target)
+        public static bool SaveScriptToLibrary(string title, string description, string code, out string savedTitle, out string error)
         {
-            var devicesObj = GetMemberValue(chip, "Devices")
-                             ?? GetMemberValue(chip, "DevicePins");
-            if (devicesObj is Array arr)
+            savedTitle = SanitizeLibraryName(title);
+            error = null;
+
+            if (string.IsNullOrWhiteSpace(code))
             {
-                for (int i = 0; i < arr.Length && i < 6; i++)
+                error = "Script code is empty.";
+                return false;
+            }
+
+            try
+            {
+                var scriptsRoot = StationSaveUtils.GetSavePathScriptsSubDir();
+                if (scriptsRoot == null)
                 {
-                    var dev = arr.GetValue(i);
-                    if (dev == null) continue;
-                    target.Add(new PinInfo
-                    {
-                        Pin = $"d{i}",
-                        Name = GetMemberValue(dev, "DisplayName")?.ToString() ?? "",
-                        PrefabName = GetMemberValue(dev, "PrefabName")?.ToString() ?? "",
-                        PrefabHash = GetMemberValue(dev, "PrefabHash") is int h ? h : 0
-                    });
+                    error = "Could not locate Stationeers scripts directory.";
+                    return false;
+                }
+
+                var scriptDir = new DirectoryInfo(Path.Combine(scriptsRoot.FullName, savedTitle));
+                Directory.CreateDirectory(scriptDir.FullName);
+
+                var data = new InstructionData
+                {
+                    DateTime = DateTime.UtcNow.ToFileTimeUtc(),
+                    Title = savedTitle,
+                    Description = string.IsNullOrWhiteSpace(description) ? "Generated by Stationeers AI" : description.Trim(),
+                    Author = "Stationeers AI",
+                    Instructions = code
+                };
+
+                data.SaveToFile(scriptDir);
+
+                try
+                {
+                    ScriptHelpWindow.ScriptLibraryWindow?.ReloadFileList();
+                }
+                catch
+                {
+                }
+
+                _log?.LogInfo($"Saved IC10 script '{savedTitle}' to library: {scriptDir.FullName}");
+                return true;
+            }
+            catch (Exception e)
+            {
+                error = e.Message;
+                _log?.LogWarning($"Failed to save IC10 script '{savedTitle}' to library: {e}");
+                return false;
+            }
+        }
+
+        private static string SanitizeLibraryName(string raw)
+        {
+            string trimmed = (raw ?? "").Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                return "AI_Script_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            }
+
+            var invalid = Path.GetInvalidFileNameChars();
+            var sb = new StringBuilder(trimmed.Length);
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                char c = trimmed[i];
+                bool bad = false;
+                for (int j = 0; j < invalid.Length; j++)
+                {
+                    if (c == invalid[j]) { bad = true; break; }
+                }
+                sb.Append(bad ? '_' : c);
+            }
+
+            string clean = sb.ToString().Trim().TrimEnd('.');
+            if (string.IsNullOrEmpty(clean))
+            {
+                clean = "AI_Script_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            }
+            return clean;
+        }
+
+        private static void ReadMotherboardContext(ProgrammableChipMotherboard pcm, GameContext ctx)
+        {
+            var holder = FindSelectedCircuitHolder(pcm);
+            if (holder != null)
+            {
+                var displayName = GetMemberValue(holder, "DisplayName")?.ToString();
+                if (!string.IsNullOrEmpty(displayName))
+                {
+                    ctx.ChipName = displayName;
+                }
+
+                if (holder is CircuitHousing housing)
+                {
+                    ReadHousingPins(housing, ctx.Pins);
+                }
+
+                var chip = GetMemberValue(holder, "ProgrammableChip") as ProgrammableChip;
+                if (chip != null)
+                {
+                    ReadChipErrors(chip, ctx);
+                }
+
+                ReadNetworkDevices(holder, ctx.NetworkDevices);
+            }
+
+            if (ctx.NetworkDevices.Count == 0)
+            {
+                var parentComputer = GetMemberValue(pcm, "ParentComputer")
+                                     ?? GetMemberValue(pcm, "ParentSlot");
+                if (parentComputer != null)
+                {
+                    ReadNetworkDevices(parentComputer, ctx.NetworkDevices);
                 }
             }
         }
 
-        private static void ReadNetworkDevices(object chip, List<NetworkDeviceInfo> target)
+        private static object FindSelectedCircuitHolder(ProgrammableChipMotherboard pcm)
         {
-            var housing = GetMemberValue(chip, "CircuitHousing")
-                          ?? GetMemberValue(chip, "ParentSlot");
-            if (housing == null) return;
+            var holdersObj = GetMemberValue(pcm, "_circuitHolders");
+            if (!(holdersObj is IList holders) || holders.Count == 0)
+            {
+                return null;
+            }
 
-            var parentObj = GetMemberValue(housing, "Parent") ?? housing;
+            int idx = 0;
+            var dropdown = GetMemberValue(pcm, "_dropdown");
+            if (dropdown != null)
+            {
+                var selectedObj = GetMemberValue(dropdown, "SelectedIndex")
+                                  ?? GetMemberValue(dropdown, "Value")
+                                  ?? GetMemberValue(dropdown, "value");
+                if (selectedObj is int selected && selected >= 0 && selected < holders.Count)
+                {
+                    idx = selected;
+                }
+            }
+
+            return holders[idx];
+        }
+
+        private static void ReadChipErrors(ProgrammableChip chip, GameContext ctx)
+        {
+            if (chip == null) return;
+
+            var chipName = GetMemberValue(chip, "DisplayName")?.ToString();
+            if (!string.IsNullOrEmpty(chipName))
+            {
+                ctx.ChipName = string.IsNullOrEmpty(ctx.ChipName) ? chipName : $"{ctx.ChipName} ({chipName})";
+            }
+
+            if (chip.CompilationError)
+            {
+                if (GetMemberValue(chip, "CompileErrorLineNumber") is ushort compileLine)
+                {
+                    ctx.ErrorLine = compileLine;
+                }
+                ctx.ErrorMessage = GetMemberValue(chip, "CompileErrorType")?.ToString() ?? "CompilationError";
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(chip.ErrorTypeString) &&
+                !string.Equals(chip.ErrorTypeString, "None", StringComparison.OrdinalIgnoreCase))
+            {
+                if (GetMemberValue(chip, "_ErrorLineNumber") is ushort runtimeLine)
+                {
+                    ctx.ErrorLine = runtimeLine;
+                }
+                ctx.ErrorMessage = chip.ErrorTypeString;
+            }
+        }
+
+        private static void ReadHousingPins(CircuitHousing housing, List<PinInfo> target)
+        {
+            var devices = housing.Devices;
+            if (devices == null) return;
+
+            for (int i = 0; i < devices.Length && i < 6; i++)
+            {
+                var dev = devices[i];
+                if (dev == null) continue;
+                var thing = dev.GetAsThing;
+                string displayName = GetMemberValue(thing ?? (object)dev, "DisplayName")?.ToString() ?? "";
+                string prefabName = GetMemberValue(thing ?? (object)dev, "PrefabName")?.ToString() ?? "";
+                int prefabHash = dev.GetPrefabHash();
+
+                target.Add(new PinInfo
+                {
+                    Pin = $"d{i}",
+                    Name = displayName,
+                    PrefabName = prefabName,
+                    PrefabHash = prefabHash
+                });
+            }
+        }
+
+        private static void ReadNetworkDevices(object holderOrComputer, List<NetworkDeviceInfo> target)
+        {
+            if (holderOrComputer == null) return;
+            var parentObj = GetMemberValue(holderOrComputer, "Parent") ?? holderOrComputer;
             var network = GetMemberValue(parentObj, "DataNetwork")
                           ?? GetMemberValue(parentObj, "CableNetwork")
                           ?? GetMemberValue(parentObj, "Network");
@@ -302,29 +421,6 @@ namespace StationeersAiMod
             if (field != null) return field.GetValue(instance);
 
             return null;
-        }
-
-        private static bool SetMemberValue(object instance, string name, object value)
-        {
-            if (instance == null) return false;
-            var type = instance.GetType();
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-
-            var prop = type.GetProperty(name, flags);
-            if (prop != null && prop.CanWrite)
-            {
-                prop.SetValue(instance, value, null);
-                return true;
-            }
-
-            var field = type.GetField(name, flags);
-            if (field != null)
-            {
-                field.SetValue(instance, value);
-                return true;
-            }
-
-            return false;
         }
     }
 }

@@ -81,10 +81,12 @@ fn tool_definitions() -> Value {
             },
             {
                 "name": "propose_script",
-                "description": "Validate and submit the final IC10 script to the in-game UI for preview and one-click Apply.",
+                "description": "Validate and submit a final IC10 script to the in-game UI for preview, Apply to Editor, and Save to Stationeers Library. For multi-chip systems, call this once per chip with a distinct title and description.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        "title": { "type": "string", "description": "Short script title for the IC10 library (e.g. 'SolarMaster'). Required when proposing multiple chips." },
+                        "description": { "type": "string", "description": "Short description stored with the script in the Stationeers IC10 library." },
                         "code": { "type": "string", "description": "Final IC10 source code." },
                         "summary": { "type": "string", "description": "Short summary of what the script does." }
                     },
