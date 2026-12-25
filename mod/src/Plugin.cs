@@ -12,7 +12,7 @@ namespace StationeersAiMod
     {
         public const string PluginGuid = "com.stationeers.ai";
         public const string PluginName = "Stationeers AI (Antigravity IC10)";
-        public const string PluginVersion = "0.1.0";
+        public const string PluginVersion = "0.1.8";
 
         public static ManualLogSource Log { get; private set; }
         public static ConfigEntry<string> CompanionUrl { get; private set; }
@@ -69,8 +69,11 @@ namespace StationeersAiMod
             _companionProcess = new CompanionProcessManager();
             if (AutoStartCompanion.Value)
             {
-                string pluginDir = Path.GetDirectoryName(Info.Location) ?? Paths.PluginPath;
-                _companionProcess.StartIfNeeded(CompanionUrl.Value, CompanionPath.Value, pluginDir, Log);
+                string assemblyPath = typeof(Plugin).Assembly.Location;
+                string pluginDir = !string.IsNullOrEmpty(assemblyPath)
+                    ? Path.GetDirectoryName(assemblyPath)
+                    : (!string.IsNullOrEmpty(Info?.Location) ? Path.GetDirectoryName(Info.Location) : Paths.PluginPath);
+                _companionProcess.StartIfNeeded(CompanionUrl.Value, CompanionPath.Value, pluginDir ?? Paths.PluginPath, Log);
             }
 
             _harmony = new Harmony(PluginGuid);

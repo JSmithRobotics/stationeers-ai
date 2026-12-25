@@ -1,5 +1,7 @@
 param(
     [string]$StationeersDir = "",
+    [switch]$LaunchPad,
+    [string]$LaunchPadModsDir = "",
     [switch]$SkipBepInEx,
     [switch]$SkipDotNet,
     [switch]$SkipAntigravity,
@@ -108,10 +110,43 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $BuiltDll = Join-Path $RepoRoot "mod\bin\Release\StationeersAiMod.dll"
-$PluginsDir = Join-Path $StationeersDir "BepInEx\plugins"
-New-Item -ItemType Directory -Force -Path $PluginsDir | Out-Null
-Copy-Item -Path $BuiltDll -Destination $PluginsDir -Force
-Write-Host "Installed StationeersAiMod.dll to $PluginsDir"
+$BepInExPluginsDir = Join-Path $StationeersDir "BepInEx\plugins"
+
+if ($LaunchPad) {
+    if ([string]::IsNullOrWhiteSpace($LaunchPadModsDir)) {
+        $LaunchPadModsDir = Join-Path $env:USERPROFILE "Documents\My Games\Stationeers\mods"
+    }
+    $TargetDir = Join-Path $LaunchPadModsDir "StationeersAI"
+    $AboutSrcDir = Join-Path $RepoRoot "mod\About"
+    $AboutDestDir = Join-Path $TargetDir "About"
+    New-Item -ItemType Directory -Force -Path $AboutDestDir | Out-Null
+    Copy-Item -Path (Join-Path $AboutSrcDir "About.xml") -Destination $AboutDestDir -Force
+
+    # Avoid loading two copies if the mod was previously installed directly in BepInEx\plugins
+    $legacyDll = Join-Path $BepInExPluginsDir "StationeersAiMod.dll"
+    if (Test-Path $legacyDll) {
+        Remove-Item -Path $legacyDll -Force
+        Write-Host "Removed legacy $legacyDll to prevent double-loading with LaunchPad."
+    }
+    foreach ($legacyFile in @("stationeers-ai.exe", "stationpedia.json")) {
+        $legacyPath = Join-Path $BepInExPluginsDir $legacyFile
+        $targetPath = Join-Path $TargetDir $legacyFile
+        if (Test-Path $legacyPath) {
+            if (-not (Test-Path $targetPath)) {
+                Move-Item -Path $legacyPath -Destination $targetPath
+                Write-Host "Moved $legacyFile to $TargetDir"
+            } else {
+                Remove-Item -Path $legacyPath -Force
+            }
+        }
+    }
+} else {
+    $TargetDir = $BepInExPluginsDir
+    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+}
+
+Copy-Item -Path $BuiltDll -Destination $TargetDir -Force
+Write-Host "Installed StationeersAiMod.dll to $TargetDir"
 
 $BepInExCfg = Join-Path $StationeersDir "BepInEx\config\BepInEx.cfg"
 if (Test-Path $BepInExCfg) {
@@ -141,10 +176,10 @@ if ($BuildCompanion) {
 }
 
 $CompanionExe = Join-Path $RepoRoot "companion\target\release\stationeers-ai.exe"
-$InstalledCompanionExe = Join-Path $PluginsDir "stationeers-ai.exe"
+$InstalledCompanionExe = Join-Path $TargetDir "stationeers-ai.exe"
 if (Test-Path $CompanionExe) {
-    Copy-Item -Path $CompanionExe -Destination $PluginsDir -Force
-    Write-Host "Installed stationeers-ai.exe to $PluginsDir"
+    Copy-Item -Path $CompanionExe -Destination $TargetDir -Force
+    Write-Host "Installed stationeers-ai.exe to $TargetDir"
 } elseif (-not $SkipCompanionDownload -and ($UpdateCompanion -or -not (Test-Path $InstalledCompanionExe))) {
     $releaseUrl = if ($CompanionVersion -eq "latest") {
         "https://github.com/$RepoSlug/releases/latest/download/stationeers-ai.exe"
@@ -154,7 +189,7 @@ if (Test-Path $CompanionExe) {
     Write-Host "Downloading stationeers-ai.exe from $releaseUrl..."
     try {
         Invoke-WebRequest -Uri $releaseUrl -OutFile $InstalledCompanionExe -UseBasicParsing
-        Write-Host "Installed stationeers-ai.exe to $PluginsDir"
+        Write-Host "Installed stationeers-ai.exe to $TargetDir"
     } catch {
         Write-Warning "Could not download stationeers-ai.exe from $releaseUrl ($($_.Exception.Message)). You can build it locally with -BuildCompanion."
     }
@@ -193,5 +228,10 @@ if (-not $SkipLogin -and (Get-Command agy -ErrorAction SilentlyContinue)) {
 
 Write-Host ""
 Write-Host "Next steps:"
-Write-Host "  1. Launch Stationeers (it will auto-start stationeers-ai.exe if installed in BepInEx\plugins)."
-Write-Host "  2. Press F8 or open an IC10 editor to show the AI panel."
+if ($LaunchPad) {
+    Write-Host "  1. Launch Stationeers and enable 'Stationeers AI (Antigravity IC10)' in StationeersLaunchPad."
+    Write-Host "  2. Press F8 or open an IC10 editor to show the AI panel."
+} else {
+    Write-Host "  1. Launch Stationeers (it will auto-start stationeers-ai.exe if installed in BepInEx\plugins)."
+    Write-Host "  2. Press F8 or open an IC10 editor to show the AI panel."
+}

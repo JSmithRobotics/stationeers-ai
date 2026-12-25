@@ -58,7 +58,7 @@ namespace StationeersAiMod
         private bool _cachedEditorOpen;
         private float _nextContextRefresh;
         private bool _companionReady;
-        private bool _autoSyncedPedia;
+        private int _lastAutoSyncedCount = -1;
         private bool _syncingPedia;
         private bool _fetchedModels;
         private bool _fetchedUsage;
@@ -276,10 +276,18 @@ namespace StationeersAiMod
                     {
                         _companionReady = true;
                         _statusText = $"sim: {resp.Simulator} | agy: {resp.Antigravity} | pedia: {resp.StationpediaCount}";
-                        if (!_autoSyncedPedia && !_syncingPedia && resp.StationpediaCount == 0)
+                        if (!_syncingPedia)
                         {
-                            _autoSyncedPedia = true;
-                            SyncPedia();
+                            int liveCount = StationpediaExporter.CountLiveEntities();
+                            if (liveCount > 0 && resp.StationpediaCount != liveCount && _lastAutoSyncedCount != liveCount)
+                            {
+                                _lastAutoSyncedCount = liveCount;
+                                if (resp.StationpediaCount > 0)
+                                {
+                                    AddMessage("mod", $"Detected prefab count change ({resp.StationpediaCount} cached vs {liveCount} live); auto-syncing Stationpedia...");
+                                }
+                                SyncPedia();
+                            }
                         }
                         if (!_fetchedModels)
                         {

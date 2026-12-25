@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetadata xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>Stationeers AI (Antigravity IC10)</Name>
+  <ModID>com.stationeers.ai</ModID>
+  <Author>JSmithRobotics</Author>
+  <Version>0.1.8</Version>
+  <ModSide>Client</ModSide>
+  <Description>In-game Stationeers IC10 AI assistant powered by Antigravity (agy) and an embedded ic10emu simulator. Reads/writes live IC10 editors, inspects connected pins and cable networks, syncs live Stationpedia metadata (including modded devices), supports multi-chip IC10 library saving and search, and monitors Antigravity quota usage.</Description>
+  <InGameDescription>
+    <![CDATA[
+<size=140%><b>Stationeers AI (Antigravity IC10)</b></size>
+
+In-game IC10 coding assistant powered by Antigravity CLI (<color=#F58223>agy</color>) and an embedded <color=#F58223>ic10emu</color> simulator.
+
+<b>Features:</b>
+- <b>Live IC10 Editor Integration:</b> Opens alongside the Laptop or Computer IC10 editor (or press <b>F8</b>), reads your script, connected d0-d5 pins, chip errors, and cable network devices, and applies tested code with Undo.
+- <b>Live Stationpedia Sync:</b> Automatically syncs all vanilla and modded prefabs + LogicType / LogicSlotType fields directly from your running game.
+- <b>Multi-Chip &amp; Library Support:</b> Search and load existing IC10 Library scripts or save multi-chip systems straight into your Stationeers Library.
+- <b>Quota &amp; Token Monitor:</b> Shows live 5-hour and weekly Antigravity quota plus session token usage.
+    ]]>
+  </InGameDescription>
+  <Tags>
+    <Tag>StationeersLaunchPad</Tag>
+    <Tag>IC10</Tag>
+    <Tag>Scripting</Tag>
+    <Tag>Utility</Tag>
+  </Tags>
+  <Dependencies />
+  <LoadBefore />
+  <LoadAfter />
+</ModMetadata>

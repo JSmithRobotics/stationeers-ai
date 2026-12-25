@@ -19,6 +19,34 @@ namespace StationeersAiMod
         private static readonly LogicType[] AllLogicTypes = (LogicType[])Enum.GetValues(typeof(LogicType));
         private static readonly LogicSlotType[] AllLogicSlotTypes = (LogicSlotType[])Enum.GetValues(typeof(LogicSlotType));
 
+        public static int CountLiveEntities()
+        {
+            try
+            {
+                var prefabType = AccessTools.TypeByName("Assets.Scripts.Objects.Prefab");
+                if (prefabType == null) return 0;
+
+                var allPrefabsMember = GetStaticMemberValue(prefabType, "AllPrefabs");
+                if (!(allPrefabsMember is IEnumerable prefabs)) return 0;
+
+                int count = 0;
+                foreach (var prefab in prefabs)
+                {
+                    if (prefab == null) continue;
+                    var prefabName = GetMemberValue(prefab, "PrefabName")?.ToString();
+                    if (!string.IsNullOrEmpty(prefabName))
+                    {
+                        count++;
+                    }
+                }
+                return count;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
         public static StationpediaDump Export(ManualLogSource log)
         {
             var dump = new StationpediaDump
