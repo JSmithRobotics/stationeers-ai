@@ -8,52 +8,68 @@ pub const TOPICS: &[&str] = &[
     "multichip",
 ];
 
-const BASICS_GUIDE: &str = r#"# IC10 Basics & Limits
+const BASICS_GUIDE: &str = r#"# IC10 Basics, Readability & Limits
 - Max 128 lines, max 52 UTF-8 bytes per line, max 4096 total bytes, max 512 ops per tick.
 - Always call `yield` inside main loops to avoid stalling at the op limit.
 - Units:
   - Temperature is in Kelvin (`K = C + 273.15`; 20 C = 293.15 K).
   - Pressure is in kPa (`1 MPa = 1000 kPa`; 1 atm = 101.325 kPa).
   - Power is in Watts.
-- Prefer `alias` for pins/registers and `define` for constants.
-- Use `HASH("PrefabName")` for batch ops (`lb`, `sb`, `lbn`, `sbn`).
-- Prefer branchless `select`, `sgt`, `slt`, `sge`, `sle` to save lines.
+- Readability (prefer whenever line & byte budgets allow):
+  - Always prefer `HASH("PrefabName")` and `HASH("DeviceName")` over raw numeric hashes.
+  - Put long hashes in top-level `define` constants (e.g. `define H_COOLER HASH("StructureWallCooler")`) so instructions stay well under 52 bytes/line.
+  - Give both devices and registers meaningful `alias` names (e.g. `alias sensor d0`, `alias tempK r0`).
+  - Use `define` for thresholds/constants and short `#` comments to label sections.
+  - Only compact or strip comments if needed to stay under 128 lines / 4096 bytes.
 "#;
 
-const BATCH_EXAMPLE: &str = r#"define H_SENSOR -1252983604
-define H_COOLER -1129453144
+const BATCH_EXAMPLE: &str = r#"# Batch room cooling controller
+define H_SENSOR HASH("StructureGasSensor")
+define H_COOLER HASH("StructureWallCooler")
+define MAX_TEMP_K 298.15
+alias tempK r0
+alias coolOn r1
+
 main:
-lb r0 H_SENSOR Temperature Average
-sgt r1 r0 298.15
-sb H_COOLER On r1
+lb tempK H_SENSOR Temperature Average
+sgt coolOn tempK MAX_TEMP_K
+sb H_COOLER On coolOn
 yield
 j main
 "#;
 
-const HYSTERESIS_EXAMPLE: &str = r#"alias sensor d0
+const HYSTERESIS_EXAMPLE: &str = r#"# Hysteresis heater controller
+alias sensor d0
 alias heater d1
 define LOW_K 292.15
 define HIGH_K 296.15
-move r2 0
+alias tempK r0
+alias isOn r2
+
+move isOn 0
 main:
-l r0 sensor Temperature
-slt r3 r0 LOW_K
-sgt r4 r0 HIGH_K
-select r2 r3 1 r2
-select r2 r4 0 r2
-s heater On r2
+l tempK sensor Temperature
+slt r3 tempK LOW_K
+sgt r4 tempK HIGH_K
+select isOn r3 1 isOn
+select isOn r4 0 isOn
+s heater On isOn
 yield
 j main
 "#;
 
-const SOLAR_EXAMPLE: &str = r#"alias sensor d0
-define H_PANEL -1545574413
+const SOLAR_EXAMPLE: &str = r#"# Dual-axis solar tracking
+alias sensor d0
+define H_PANEL HASH("StructureSolarPanelDual")
+alias horiz r0
+alias vert r1
+
 main:
-l r0 sensor Horizontal
-l r1 sensor Vertical
-sub r1 90 r1
-sb H_PANEL Horizontal r0
-sb H_PANEL Vertical r1
+l horiz sensor Horizontal
+l vert sensor Vertical
+sub vert 90 vert
+sb H_PANEL Horizontal horiz
+sb H_PANEL Vertical vert
 yield
 j main
 "#;

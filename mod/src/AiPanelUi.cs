@@ -924,9 +924,29 @@ namespace StationeersAiMod
                 AddMessage("ai", resp.Reply);
                 if (resp.ProposedScripts != null && resp.ProposedScripts.Count > 0)
                 {
-                    _proposedScripts.Clear();
-                    _proposedScripts.AddRange(resp.ProposedScripts);
-                    _selectedScriptIndex = 0;
+                    if (resp.ProposedScripts.Count == 1 && _proposedScripts.Count > 1)
+                    {
+                        var incoming = resp.ProposedScripts[0];
+                        int existingIdx = _proposedScripts.FindIndex(s =>
+                            string.Equals(s.Title, incoming.Title, StringComparison.OrdinalIgnoreCase));
+                        if (existingIdx >= 0)
+                        {
+                            _proposedScripts[existingIdx] = incoming;
+                            _selectedScriptIndex = existingIdx;
+                        }
+                        else
+                        {
+                            _proposedScripts.Clear();
+                            _proposedScripts.Add(incoming);
+                            _selectedScriptIndex = 0;
+                        }
+                    }
+                    else
+                    {
+                        _proposedScripts.Clear();
+                        _proposedScripts.AddRange(resp.ProposedScripts);
+                        _selectedScriptIndex = 0;
+                    }
                 }
                 else if (!string.IsNullOrEmpty(resp.ProposedCode))
                 {
