@@ -1,6 +1,6 @@
 use crate::models::GameContext;
 use serde_json::{json, Value};
-use std::{future::Future, pin::Pin, process::Stdio};
+use std::{future::Future, path::PathBuf, pin::Pin, process::Stdio};
 use tokio::process::Command;
 
 pub struct AgentTurnRequest {
@@ -107,10 +107,43 @@ impl AgyRunner {
         }
     }
 
-    fn build_mcp_settings(companion_url: &str, session_id: &str) -> Result<String, String> {
+    fn prepare_mcp_workspace(companion_url: &str, session_id: &str) -> Result<PathBuf, String> {
         let exe = std::env::current_exe()
             .map_err(|e| format!("Failed to resolve current executable path: {e}"))?;
-        let settings = json!({
+
+        let safe_session: String = session_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_session = if safe_session.is_empty() {
+            "default".to_string()
+        } else {
+            safe_session
+        };
+
+        let workspace_dir = std::env::temp_dir()
+            .join("stationeers-ai-workspace")
+            .join(safe_session);
+        let plugin_dir = workspace_dir
+            .join(".agents")
+            .join("plugins")
+            .join("stationeers");
+        std::fs::create_dir_all(&plugin_dir)
+            .map_err(|e| format!("Failed to create MCP plugin directory: {e}"))?;
+
+        let plugin_manifest = json!({ "name": "stationeers" });
+        let manifest_str = serde_json::to_string_pretty(&plugin_manifest)
+            .map_err(|e| format!("Failed to serialize plugin.json: {e}"))?;
+        std::fs::write(plugin_dir.join("plugin.json"), manifest_str)
+            .map_err(|e| format!("Failed to write plugin.json: {e}"))?;
+
+        let mcp_config = json!({
             "mcpServers": {
                 "stationeers": {
                     "command": exe.to_string_lossy(),
@@ -124,8 +157,41 @@ impl AgyRunner {
                 }
             }
         });
-        serde_json::to_string(&settings)
-            .map_err(|e| format!("Failed to serialize MCP settings: {e}"))
+        let mcp_str = serde_json::to_string_pretty(&mcp_config)
+            .map_err(|e| format!("Failed to serialize mcp_config.json: {e}"))?;
+        std::fs::write(plugin_dir.join("mcp_config.json"), mcp_str)
+            .map_err(|e| format!("Failed to write mcp_config.json: {e}"))?;
+
+        Ok(workspace_dir)
+    }
+
+    fn parse_models_output(stdout: &str) -> Vec<String> {
+        let mut models = Vec::new();
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty()
+                || trimmed.starts_with("ERROR:")
+                || trimmed.starts_with("WARNING:")
+                || trimmed.starts_with("Available ")
+                || trimmed.starts_with("Fetching ")
+            {
+                continue;
+            }
+            let raw_id = trimmed
+                .split('\t')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches(['-', '*', ' ']);
+            if raw_id.is_empty() || raw_id.contains(char::is_whitespace) {
+                continue;
+            }
+            let id = raw_id.to_string();
+            if !models.contains(&id) {
+                models.push(id);
+            }
+        }
+        models
     }
 
     fn parse_output(stdout: &str) -> AgentTurnResult {
@@ -181,17 +247,7 @@ impl AgentRunner for AgyRunner {
             _ => return Vec::new(),
         };
 
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(|l| l.trim())
-            .filter(|l| {
-                !l.is_empty()
-                    && !l.starts_with("ERROR:")
-                    && !l.starts_with("WARNING:")
-                    && !l.starts_with("Available ")
-            })
-            .map(|l| l.trim_start_matches(['-', '*', ' ']).to_string())
-            .collect()
+        Self::parse_models_output(&String::from_utf8_lossy(&output.stdout))
     }
 
     fn run_turn<'a>(&'a self, req: AgentTurnRequest) -> AgentFuture<'a> {
@@ -202,17 +258,16 @@ impl AgentRunner for AgyRunner {
             .or_else(|| self.default_model.clone());
 
         Box::pin(async move {
-            let settings = Self::build_mcp_settings(&req.companion_url, &req.session_id)?;
+            let workspace_dir = Self::prepare_mcp_workspace(&req.companion_url, &req.session_id)?;
             let prompt = Self::build_prompt(&req);
 
             let mut cmd = Command::new(&self.bin);
-            cmd.arg("-p")
+            cmd.current_dir(&workspace_dir)
+                .arg("-p")
                 .arg(&prompt)
                 .arg("--output-format")
                 .arg("json")
-                .arg("--dangerously-skip-permissions")
-                .arg("--settings")
-                .arg(&settings);
+                .arg("--dangerously-skip-permissions");
 
             if let Some(model) = &selected_model {
                 cmd.arg("--model").arg(model);
@@ -229,11 +284,13 @@ impl AgentRunner for AgyRunner {
 
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                return Err(format!(
-                    "agy exited with {}: {}",
-                    output.status,
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let detail = if !stderr.trim().is_empty() {
                     stderr.trim()
-                ));
+                } else {
+                    stdout.trim()
+                };
+                return Err(format!("agy exited with {}: {}", output.status, detail));
             }
 
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -245,6 +302,23 @@ impl AgentRunner for AgyRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_agy_models_table_output() {
+        let sample = "\
+Fetching available models...\n\
+gemini-4-neon-high\tGemini Neon (High)\n\
+claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n\
+ERROR: ignore me\n";
+        let parsed = AgyRunner::parse_models_output(sample);
+        assert_eq!(
+            parsed,
+            vec![
+                "gemini-4-neon-high".to_string(),
+                "claude-sonnet-5-5-medium".to_string()
+            ]
+        );
+    }
 
     #[test]
     fn frames_first_turn_with_preamble_and_followup_compactly() {

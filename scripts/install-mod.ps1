@@ -5,6 +5,7 @@ param(
     [switch]$SkipAntigravity,
     [switch]$SkipLogin,
     [switch]$SkipCompanionDownload,
+    [switch]$UpdateCompanion,
     [switch]$BuildCompanion,
     [string]$CompanionVersion = "latest",
     [string]$RepoSlug = "JSmithRobotics/stationeers-ai",
@@ -80,13 +81,21 @@ if (-not $SkipBepInEx -and -not (Test-Path $BepInExDll)) {
     Write-Warning "Skipping BepInEx download; ensure BepInEx\core\BepInEx.dll exists before building."
 }
 
-if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+function Test-DotNetSdk {
+    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+        return $false
+    }
+    $sdks = & dotnet --list-sdks 2>$null
+    return -not [string]::IsNullOrWhiteSpace(($sdks -join ""))
+}
+
+if (-not (Test-DotNetSdk)) {
     if (-not $SkipDotNet -and (Get-Command winget -ErrorAction SilentlyContinue)) {
         Write-Host ".NET SDK (dotnet) not found. Installing Microsoft.DotNet.SDK.8 via winget..."
         winget install --id Microsoft.DotNet.SDK.8 --exact --source winget --accept-package-agreements --accept-source-agreements
         Refresh-SessionPath
     }
-    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    if (-not (Test-DotNetSdk)) {
         throw ".NET SDK (dotnet) is not installed or not on PATH. Install .NET 8 SDK (or open a new PowerShell window after install) to build StationeersAiMod.dll."
     }
 }
@@ -103,6 +112,16 @@ $PluginsDir = Join-Path $StationeersDir "BepInEx\plugins"
 New-Item -ItemType Directory -Force -Path $PluginsDir | Out-Null
 Copy-Item -Path $BuiltDll -Destination $PluginsDir -Force
 Write-Host "Installed StationeersAiMod.dll to $PluginsDir"
+
+$BepInExCfg = Join-Path $StationeersDir "BepInEx\config\BepInEx.cfg"
+if (Test-Path $BepInExCfg) {
+    $cfgContent = Get-Content -Path $BepInExCfg -Raw
+    if ($cfgContent -match '(?m)^HideManagerGameObject\s*=\s*false\b') {
+        $updatedCfg = $cfgContent -replace '(?m)^HideManagerGameObject\s*=\s*false\b', 'HideManagerGameObject = true'
+        Set-Content -Path $BepInExCfg -Value $updatedCfg -NoNewline
+        Write-Host "Set HideManagerGameObject = true in $BepInExCfg"
+    }
+}
 
 if ($BuildCompanion) {
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
@@ -126,7 +145,7 @@ $InstalledCompanionExe = Join-Path $PluginsDir "stationeers-ai.exe"
 if (Test-Path $CompanionExe) {
     Copy-Item -Path $CompanionExe -Destination $PluginsDir -Force
     Write-Host "Installed stationeers-ai.exe to $PluginsDir"
-} elseif (-not $SkipCompanionDownload -and -not (Test-Path $InstalledCompanionExe)) {
+} elseif (-not $SkipCompanionDownload -and ($UpdateCompanion -or -not (Test-Path $InstalledCompanionExe))) {
     $releaseUrl = if ($CompanionVersion -eq "latest") {
         "https://github.com/$RepoSlug/releases/latest/download/stationeers-ai.exe"
     } else {

@@ -20,10 +20,11 @@ namespace StationeersAiMod
         public static ConfigEntry<string> CompanionPath { get; private set; }
         public static ConfigEntry<string> Model { get; private set; }
         public static ConfigEntry<KeyCode> ToggleKey { get; private set; }
+        public static ConfigEntry<float> FontScaleMultiplier { get; private set; }
 
-        private Harmony _harmony;
-        private AiPanelUi _panelUi;
-        private CompanionProcessManager _companionProcess;
+        private static Harmony _harmony;
+        private static AiPanelUi _panelUi;
+        private static CompanionProcessManager _companionProcess;
 
         private void Awake()
         {
@@ -58,6 +59,12 @@ namespace StationeersAiMod
                 KeyCode.F8,
                 "Hotkey to show or hide the AI assistant panel."
             );
+            FontScaleMultiplier = Config.Bind(
+                "General",
+                "FontScaleMultiplier",
+                1.0f,
+                "Optional multiplier on top of Stationeers' UI Scaling (HUDScale) font height."
+            );
 
             _companionProcess = new CompanionProcessManager();
             if (AutoStartCompanion.Value)
@@ -68,20 +75,29 @@ namespace StationeersAiMod
 
             _harmony = new Harmony(PluginGuid);
             GameContextBridge.ApplyHarmonyPatches(_harmony, Log);
+            AiPanelUi.ApplyHarmonyPatches(_harmony, Log);
 
-            _panelUi = gameObject.AddComponent<AiPanelUi>();
-            Log.LogInfo($"{PluginName} {PluginVersion} loaded. Companion URL: {CompanionUrl.Value}");
+            // Host the IMGUI panel on its own HideAndDontSave GameObject so Stationeers'
+            // startup scene transitions cannot destroy it even if HideManagerGameObject=false.
+            var uiHost = new GameObject("StationeersAiPanelHost");
+            uiHost.hideFlags = HideFlags.HideAndDontSave;
+            DontDestroyOnLoad(uiHost);
+            _panelUi = uiHost.AddComponent<AiPanelUi>();
+
+            Application.quitting += HandleApplicationQuitting;
+            System.AppDomain.CurrentDomain.ProcessExit += (_, __) => HandleApplicationQuitting();
+            Log.LogInfo($"{PluginName} {PluginVersion} loaded. Companion URL: {CompanionUrl.Value} (toggle key: {ToggleKey.Value})");
+        }
+
+        private static void HandleApplicationQuitting()
+        {
+            _companionProcess?.Stop();
+            _harmony?.UnpatchSelf();
         }
 
         private void OnApplicationQuit()
         {
-            _companionProcess?.Stop();
-        }
-
-        private void OnDestroy()
-        {
-            _companionProcess?.Stop();
-            _harmony?.UnpatchSelf();
+            HandleApplicationQuitting();
         }
     }
 }

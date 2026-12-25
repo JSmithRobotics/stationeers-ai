@@ -41,7 +41,8 @@ namespace StationeersAiMod
                 return dump;
             }
 
-            var logicTypeEnum = AccessTools.TypeByName("Assets.Scripts.Objects.Electrical.LogicType");
+            var logicTypeEnum = AccessTools.TypeByName("Assets.Scripts.Objects.Motherboards.LogicType")
+                                ?? AccessTools.TypeByName("Assets.Scripts.Objects.Electrical.LogicType");
             Array logicValues = logicTypeEnum != null ? Enum.GetValues(logicTypeEnum) : null;
 
             foreach (var prefab in prefabs)
