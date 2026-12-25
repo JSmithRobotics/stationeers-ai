@@ -760,7 +760,7 @@ namespace StationeersAiMod
 
                 if (ctrlEnter && !_busy && !string.IsNullOrWhiteSpace(_promptText))
                 {
-                    string toSend = _promptText.Trim();
+                    string toSend = UnwrapSoftBreaks(_promptText, _promptWrapWidth);
                     _promptText = "";
                     _clearPromptPending = true;
                     SendPrompt(toSend);
@@ -775,7 +775,7 @@ namespace StationeersAiMod
                     : "Send##sendBtn";
                 if (ImGui.Button(sendLabel))
                 {
-                    string toSend = _promptText.Trim();
+                    string toSend = UnwrapSoftBreaks(_promptText, _promptWrapWidth);
                     _promptText = "";
                     _clearPromptPending = true;
                     SendPrompt(toSend);
@@ -1003,6 +1003,53 @@ namespace StationeersAiMod
                 _selectedScriptIndex = 0;
             }
             return _proposedScripts[_selectedScriptIndex];
+        }
+
+        private static string UnwrapSoftBreaks(string text, float wrapWidth)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string normalized = text.Replace("\r\n", "\n");
+            if (wrapWidth < 80f) return normalized.Trim();
+
+            var lines = normalized.Split('\n');
+            var sb = new StringBuilder(normalized.Length);
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (i == 0)
+                {
+                    sb.Append(lines[i]);
+                    continue;
+                }
+
+                string prev = lines[i - 1];
+                string cur = lines[i];
+
+                if (string.IsNullOrWhiteSpace(prev) || string.IsNullOrWhiteSpace(cur))
+                {
+                    sb.Append('\n').Append(cur);
+                    continue;
+                }
+
+                int spaceIdx = cur.IndexOfAny(new[] { ' ', '\t' });
+                string firstWord = spaceIdx > 0 ? cur.Substring(0, spaceIdx) : cur;
+                string candidate = prev + " " + firstWord;
+
+                if (ImGui.CalcTextSize(candidate, true).x > wrapWidth)
+                {
+                    if (prev.Length > 0 && !char.IsWhiteSpace(prev[prev.Length - 1]))
+                    {
+                        sb.Append(' ');
+                    }
+                    sb.Append(cur);
+                }
+                else
+                {
+                    sb.Append('\n').Append(cur);
+                }
+            }
+
+            return sb.ToString().Trim();
         }
 
         private unsafe int HandlePromptInputCallback(ImGuiInputTextCallbackData* rawData)
