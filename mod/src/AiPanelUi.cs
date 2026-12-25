@@ -711,6 +711,17 @@ namespace StationeersAiMod
                         }
                     }
                     if (!canUndo) ImGui.EndDisabled();
+
+                    ImGui.SameLine();
+                    if (ImGui.Button("Clear##clearProposal"))
+                    {
+                        _proposedScripts.Clear();
+                        _selectedScriptIndex = 0;
+                    }
+                    if (ImGui.IsItemHovered())
+                    {
+                        ImGui.SetTooltip("Dismiss proposed script preview (keeps chat history).");
+                    }
                 }
 
                 // --- Prompt Input ---
@@ -809,9 +820,13 @@ namespace StationeersAiMod
                 ImGui.SameLine();
                 bool canReset = !_busy;
                 if (!canReset) ImGui.BeginDisabled(true);
-                if (ImGui.Button("Reset"))
+                if (ImGui.Button("Clear Chat##resetChat"))
                 {
                     ResetChat();
+                }
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.SetTooltip("Clear chat history, proposals, and start a fresh AI session.");
                 }
                 if (!canReset) ImGui.EndDisabled();
             }
