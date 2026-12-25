@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
 using Assets.Scripts.Serialization;
 using Assets.Scripts.UI;
 using BepInEx.Logging;
@@ -51,6 +52,11 @@ namespace StationeersAiMod
 
         private bool _busy;
         private float _thinkingStartTime;
+        private Coroutine _activeChatCoroutine;
+        private int _activeChatToken;
+        private GameContext _cachedContext;
+        private bool _cachedEditorOpen;
+        private float _nextContextRefresh;
         private bool _companionReady;
         private bool _autoSyncedPedia;
         private bool _syncingPedia;
@@ -201,6 +207,7 @@ namespace StationeersAiMod
             public override void OnOpen()
             {
                 _owner._nextHealthCheck = 0f;
+                _owner._nextContextRefresh = 0f;
             }
 
             public override void OnClose()
@@ -497,6 +504,9 @@ namespace StationeersAiMod
                 // --- Quota & Session Token Usage Strip ---
                 DrawUsageStrip();
 
+                // --- Live Editor / Chip Context Strip ---
+                DrawContextStrip();
+
                 ImGui.Separator();
 
                 // Compute responsive vertical layout based on current font/frame metrics
@@ -568,10 +578,12 @@ namespace StationeersAiMod
                 if (hasCode)
                 {
                     int lines = activeScript.Code.Split('\n').Length;
+                    int totalBytes = Encoding.UTF8.GetByteCount(activeScript.Code.Replace("\r\n", "\n"));
+                    bool overLimit = lines > 128 || totalBytes > 4096;
                     string headerLabel = hasMultipleScripts
-                        ? $"PROPOSED IC10 ({_selectedScriptIndex + 1}/{_proposedScripts.Count}: {activeScript.Title} - {lines}/128 LINES)"
-                        : $"PROPOSED IC10: {activeScript.Title} ({lines}/128 LINES)";
-                    ImGui.TextColored(ColOrange, headerLabel);
+                        ? $"PROPOSED IC10 ({_selectedScriptIndex + 1}/{_proposedScripts.Count}: {activeScript.Title} - {lines}/128L, {totalBytes}/4096B)"
+                        : $"PROPOSED IC10: {activeScript.Title} ({lines}/128L, {totalBytes}/4096B)";
+                    ImGui.TextColored(overLimit ? ColStatusErr : ColOrange, headerLabel);
 
                     if (hasMultipleScripts)
                     {
@@ -728,6 +740,17 @@ namespace StationeersAiMod
                 ImGui.PopStyleColor();
                 if (!canSend) ImGui.EndDisabled();
 
+                if (_busy)
+                {
+                    ImGui.SameLine();
+                    ImGui.PushStyleColor(ImGuiCol.Button, ColStatusErr);
+                    if (ImGui.Button("Cancel##cancelChat"))
+                    {
+                        CancelActiveChat();
+                    }
+                    ImGui.PopStyleColor();
+                }
+
                 ImGui.SameLine();
                 bool canTest = !_busy && _companionReady;
                 if (!canTest) ImGui.BeginDisabled(true);
@@ -829,12 +852,15 @@ namespace StationeersAiMod
         {
             _busy = true;
             _thinkingStartTime = Time.unscaledTime;
+            int requestToken = ++_activeChatToken;
             AddMessage("user", prompt);
 
             GameContext ctx;
             try
             {
                 ctx = GameContextBridge.CaptureContext();
+                _cachedContext = ctx;
+                _cachedEditorOpen = GameContextBridge.IsEditorOpen;
             }
             catch (Exception e)
             {
@@ -843,7 +869,7 @@ namespace StationeersAiMod
                 ctx = new GameContext();
             }
 
-            StartCoroutine(_client.SendChat(new ChatRequest
+            _activeChatCoroutine = StartCoroutine(_client.SendChat(new ChatRequest
             {
                 SessionId = SessionId,
                 Prompt = prompt,
@@ -851,6 +877,11 @@ namespace StationeersAiMod
                 Context = ctx
             }, (resp, err) =>
             {
+                if (requestToken != _activeChatToken)
+                {
+                    return;
+                }
+                _activeChatCoroutine = null;
                 _busy = false;
                 if (err != null)
                 {
@@ -905,6 +936,99 @@ namespace StationeersAiMod
                 _selectedScriptIndex = 0;
             }
             return _proposedScripts[_selectedScriptIndex];
+        }
+
+        private void CancelActiveChat()
+        {
+            if (!_busy) return;
+            _activeChatToken++;
+            if (_activeChatCoroutine != null)
+            {
+                try
+                {
+                    StopCoroutine(_activeChatCoroutine);
+                }
+                catch
+                {
+                }
+                _activeChatCoroutine = null;
+            }
+            _busy = false;
+            AddMessage("mod", "Request cancelled.");
+        }
+
+        private void DrawContextStrip()
+        {
+            if (Time.unscaledTime >= _nextContextRefresh)
+            {
+                _nextContextRefresh = Time.unscaledTime + 0.5f;
+                try
+                {
+                    _cachedEditorOpen = GameContextBridge.IsEditorOpen;
+                    _cachedContext = _cachedEditorOpen ? GameContextBridge.CaptureContext() : null;
+                }
+                catch
+                {
+                    _cachedEditorOpen = false;
+                    _cachedContext = null;
+                }
+            }
+
+            ImGui.TextColored(ColOrange, "CTX");
+            ImGui.SameLine();
+
+            if (!_cachedEditorOpen || _cachedContext == null)
+            {
+                ImGui.TextColored(ColTextMuted, "No IC10 editor open");
+                return;
+            }
+
+            string code = _cachedContext.Code ?? "";
+            int lines = string.IsNullOrEmpty(code) ? 0 : code.Split('\n').Length;
+            int bytes = string.IsNullOrEmpty(code) ? 0 : Encoding.UTF8.GetByteCount(code.Replace("\r\n", "\n"));
+            string chipLabel = string.IsNullOrWhiteSpace(_cachedContext.ChipName) ? "IC10 Editor" : _cachedContext.ChipName;
+            int pinCount = _cachedContext.Pins != null ? _cachedContext.Pins.Count : 0;
+            int netCount = 0;
+            if (_cachedContext.NetworkDevices != null)
+            {
+                for (int i = 0; i < _cachedContext.NetworkDevices.Count; i++)
+                {
+                    netCount += (int)_cachedContext.NetworkDevices[i].Count;
+                }
+            }
+
+            ImGui.TextColored(ColTextMuted, $"{chipLabel} | {lines}L ({bytes}/4096B) | {pinCount} pins | {netCount} net");
+            if (ImGui.IsItemHovered())
+            {
+                var tip = new StringBuilder();
+                tip.AppendLine($"Chip: {chipLabel}");
+                tip.AppendLine($"Script: {lines}/128 lines, {bytes}/4096 bytes");
+                if (pinCount > 0)
+                {
+                    tip.AppendLine("Pins:");
+                    for (int i = 0; i < _cachedContext.Pins.Count; i++)
+                    {
+                        var p = _cachedContext.Pins[i];
+                        tip.AppendLine($"  {p.Pin}: {p.Name} ({p.PrefabName})");
+                    }
+                }
+                if (_cachedContext.NetworkDevices != null && _cachedContext.NetworkDevices.Count > 0)
+                {
+                    tip.AppendLine($"Network devices ({netCount} total):");
+                    for (int i = 0; i < _cachedContext.NetworkDevices.Count && i < 12; i++)
+                    {
+                        var d = _cachedContext.NetworkDevices[i];
+                        tip.AppendLine($"  {d.Count}x {d.Name} ({d.PrefabName})");
+                    }
+                }
+                ImGui.SetTooltip(tip.ToString().TrimEnd());
+            }
+
+            if (_cachedContext.ErrorLine >= 0)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(ColStatusErr, $"| ERR L{_cachedContext.ErrorLine}: {_cachedContext.ErrorMessage}");
+            }
         }
 
         private void DrawUsageStrip()

@@ -86,7 +86,7 @@ impl AgyRunner {
         if req.conversation_id.is_none() {
             format!(
                 "You are an expert Stationeers IC10 programmer integrated inside the game.\n\
-                 Hard Stationeers IC10 limits: max 128 lines, max 52 UTF-8 bytes per line, max 512 ops per tick.\n\
+                 Hard Stationeers IC10 limits: max 128 lines, max 52 UTF-8 bytes per line, max 4096 total bytes, max 512 ops per tick.\n\
                  Quick cheat sheet: Temperature is Kelvin (`C + 273.15`), Pressure is kPa (`1 MPa = 1000 kPa`), always `yield` in main loops, use `HASH(\"PrefabName\")` for `lb`/`sb`/`lbn`/`sbn`, prefer branchless `select`/`sgt`/`slt`.\n\
                  Workflow: use `get_game_context` if needed, call `search_library` to inspect the player's existing saved IC10 scripts, call `get_ic10_guide` for tested IC10 patterns, call `lookup_stationpedia` to check exact prefab hashes and readable/writable LogicType/LogicSlotType fields for any device you reference, draft IC10, test it with `simulate_ic10` using realistic mock devices, fix any errors, and finish by calling `propose_script` with a clear, descriptive `title` (e.g. `SolarDualAxisTracker`, `GreenhouseAtmoControl` — never generic names like `Chip 1` or `Script`) and a concise `description`. For multi-chip systems, call `propose_script` once per chip using a shared prefix + role (e.g. `FurnaceMaster`, `FurnaceIntake`, `FurnaceDisplay`) so all chips save cleanly together in the player's Stationeers IC10 Library.\n\n\
                  Chip: {chip_name}\n\

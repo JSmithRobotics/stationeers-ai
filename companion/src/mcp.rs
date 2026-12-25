@@ -60,7 +60,7 @@ fn tool_definitions() -> Value {
             },
             {
                 "name": "get_ic10_guide",
-                "description": "Fetch concise Stationeers IC10 reference docs and tested idiom examples (topics: list, basics, batch, hysteresis, solar, stack, furnace, all).",
+                "description": "Fetch concise Stationeers IC10 reference docs and tested idiom examples (topics: list, basics, batch, hysteresis, solar, stack, furnace, multichip, all).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

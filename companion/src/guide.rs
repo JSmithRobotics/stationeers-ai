@@ -1,7 +1,15 @@
-pub const TOPICS: &[&str] = &["basics", "batch", "hysteresis", "solar", "stack", "furnace"];
+pub const TOPICS: &[&str] = &[
+    "basics",
+    "batch",
+    "hysteresis",
+    "solar",
+    "stack",
+    "furnace",
+    "multichip",
+];
 
 const BASICS_GUIDE: &str = r#"# IC10 Basics & Limits
-- Max 128 lines, max 52 UTF-8 bytes per line, max 512 ops per tick.
+- Max 128 lines, max 52 UTF-8 bytes per line, max 4096 total bytes, max 512 ops per tick.
 - Always call `yield` inside main loops to avoid stalling at the op limit.
 - Units:
   - Temperature is in Kelvin (`K = C + 273.15`; 20 C = 293.15 K).
@@ -76,6 +84,18 @@ yield
 j main
 "#;
 
+const MULTICHIP_EXAMPLE: &str = r#"# Publisher/Subscriber via Setting register
+alias peer d0
+alias outDev d1
+main:
+l r0 peer Setting
+sgt r1 r0 0
+s db Setting r1
+s outDev On r1
+yield
+j main
+"#;
+
 pub fn example_scripts() -> Vec<(&'static str, &'static str)> {
     vec![
         ("batch", BATCH_EXAMPLE),
@@ -83,6 +103,7 @@ pub fn example_scripts() -> Vec<(&'static str, &'static str)> {
         ("solar", SOLAR_EXAMPLE),
         ("stack", STACK_EXAMPLE),
         ("furnace", FURNACE_EXAMPLE),
+        ("multichip", MULTICHIP_EXAMPLE),
     ]
 }
 
@@ -115,6 +136,13 @@ pub fn get_guide(topic: &str) -> String {
         "furnace" => format!(
             "# Furnace Control\n\
              Monitor `Temperature` (Kelvin) and `Pressure` (kPa) to gate intake/exhaust safely.\n\n```ic10\n{FURNACE_EXAMPLE}```"
+        ),
+        "multichip" => format!(
+            "# Multi-Chip Communication Patterns\n\
+             1. **Housing `Setting` register (simplest)**: Master writes `s db Setting rVal`; worker reads via pin (`l r0 d0 Setting`) or named batch (`lbn r0 HASH(\"StructureCircuitHousing\") HASH(\"MasterHousing\") Setting Maximum`).\n\
+             2. **Shared Logic Memory (`StructureLogicMemory`)**: Multiple chips read/write named memory units with `lbn`/`sbn` on `Setting`.\n\
+             3. **Shared Stack Bus**: Write/read up to 512 floats directly on another IC housing's stack using `put d0 addr rVal` / `get rVal d0 addr` (or `putd`/`getd` by ReferenceId).\n\
+             - Name every chip with a shared prefix + role (e.g. `FurnaceMaster`, `FurnaceIntake`, `FurnaceDisplay`) and call `propose_script` once per chip.\n\n```ic10\n{MULTICHIP_EXAMPLE}```"
         ),
         "all" => TOPICS
             .iter()

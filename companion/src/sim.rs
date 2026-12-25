@@ -27,6 +27,7 @@ use std::{collections::BTreeMap, rc::Rc, str::FromStr};
 
 pub const MAX_LINES: usize = 128;
 pub const MAX_LINE_BYTES: usize = 52;
+pub const MAX_TOTAL_BYTES: usize = 4096;
 pub const DEFAULT_MAX_TICKS: usize = 10;
 pub const DEFAULT_MAX_OPS_PER_TICK: usize = 512;
 pub const MAX_STACK_SIZE: usize = 512;
@@ -140,14 +141,22 @@ pub fn validate_limits(code: &str) -> Vec<String> {
             MAX_LINES
         ));
     }
+    let mut total_bytes: usize = 0;
     for (idx, line) in lines.iter().enumerate() {
         let len = line.len();
+        total_bytes += len + usize::from(idx + 1 < lines.len());
         if len > MAX_LINE_BYTES {
             errors.push(format!(
                 "Line {} is {} bytes, exceeding the Stationeers limit of {} bytes.",
                 idx, len, MAX_LINE_BYTES
             ));
         }
+    }
+    if total_bytes > MAX_TOTAL_BYTES {
+        errors.push(format!(
+            "Script is {} bytes, exceeding the Stationeers limit of {} bytes.",
+            total_bytes, MAX_TOTAL_BYTES
+        ));
     }
     errors
 }
