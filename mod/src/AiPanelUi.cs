@@ -157,7 +157,7 @@ namespace StationeersAiMod
             };
         }
 
-        private static void OnImGuiWindowDrawPostfix(ChromeStyleState __state)
+        private static void OnImGuiWindowDrawPostfix(UI.ImGuiUi.ImGuiWindows.ImGuiWindow __instance, ChromeStyleState __state)
         {
             if (!__state.Applied) return;
             if (__state.PushedColors > 0) ImGui.PopStyleColor(__state.PushedColors);
@@ -165,9 +165,11 @@ namespace StationeersAiMod
 
             // Prevent mouse clicks on this ImGui window (or its popups/dropdowns) from
             // passing through to underlying UGUI windows like the IC10 editor.
+            // If the user just closed the window via X or Escape on this frame, IsShowing
+            // is now false — always release UGUI clicks immediately.
             try
             {
-                bool shouldBlock = ImGui.GetIO().WantCaptureMouse;
+                bool shouldBlock = __instance != null && __instance.IsShowing && ImGui.GetIO().WantCaptureMouse;
                 UpdateUguiClickBlock(shouldBlock);
             }
             catch
@@ -269,6 +271,11 @@ namespace StationeersAiMod
             if (Input.GetKeyDown(Plugin.ToggleKey.Value))
             {
                 SetVisible(_window == null || !_window.IsShowing);
+            }
+
+            if (_window == null || !_window.IsShowing)
+            {
+                UpdateUguiClickBlock(false);
             }
 
             if (_window != null && _window.IsShowing && Time.unscaledTime >= _nextHealthCheck)
