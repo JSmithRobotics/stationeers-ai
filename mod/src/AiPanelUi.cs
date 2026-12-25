@@ -77,6 +77,9 @@ namespace StationeersAiMod
         private long _lastTurnTokens;
         private string _statusText = "Checking...";
         private string _promptText = "";
+        private float _promptWrapWidth = 400f;
+        private bool _clearPromptPending;
+        private ImGuiInputTextCallback _promptInputCallback;
         private readonly List<ProposedScript> _proposedScripts = new List<ProposedScript>();
         private int _selectedScriptIndex;
         private bool _scrollChatToBottom;
@@ -221,9 +224,10 @@ namespace StationeersAiMod
             }
         }
 
-        private void Awake()
+        private unsafe void Awake()
         {
             _client = new CompanionClient(() => Plugin.CompanionUrl.Value);
+            _promptInputCallback = HandlePromptInputCallback;
             float initialScale = ComputeEffectiveScale();
             var initialSize = ComputeDefaultWindowSize(initialScale);
             _window = new AiImGuiWindow(this, initialSize);
@@ -714,11 +718,22 @@ namespace StationeersAiMod
                 ImGui.SameLine();
                 ImGui.TextColored(ColTextMuted, "(Ctrl+Enter to send)");
 
+                var style = ImGui.GetStyle();
+                _promptWrapWidth = Mathf.Max(
+                    120f,
+                    ImGui.GetContentRegionAvail().x
+                    - style.FramePadding.x * 2f
+                    - style.ScrollbarSize
+                    - 8f * effectiveScale
+                );
+
                 ImGui.InputTextMultiline(
                     "##aiPromptInput",
                     ref _promptText,
                     8192,
-                    new Vector2(-1f, promptHeight)
+                    new Vector2(-1f, promptHeight),
+                    ImGuiInputTextFlags.CallbackEdit | ImGuiInputTextFlags.CallbackAlways | ImGuiInputTextFlags.NoHorizontalScroll,
+                    _promptInputCallback
                 );
 
                 bool ctrlEnter = ImGui.IsItemFocused()
@@ -729,6 +744,7 @@ namespace StationeersAiMod
                 {
                     string toSend = _promptText.Trim();
                     _promptText = "";
+                    _clearPromptPending = true;
                     SendPrompt(toSend);
                 }
 
@@ -743,6 +759,7 @@ namespace StationeersAiMod
                 {
                     string toSend = _promptText.Trim();
                     _promptText = "";
+                    _clearPromptPending = true;
                     SendPrompt(toSend);
                 }
                 ImGui.PopStyleColor();
@@ -944,6 +961,130 @@ namespace StationeersAiMod
                 _selectedScriptIndex = 0;
             }
             return _proposedScripts[_selectedScriptIndex];
+        }
+
+        private unsafe int HandlePromptInputCallback(ImGuiInputTextCallbackData* rawData)
+        {
+            try
+            {
+                ImGuiInputTextCallbackDataPtr data = rawData;
+
+                if (_clearPromptPending)
+                {
+                    _clearPromptPending = false;
+                    if (data.BufTextLen > 0)
+                    {
+                        data.DeleteChars(0, data.BufTextLen);
+                    }
+                    return 0;
+                }
+
+                if ((data.EventFlag & ImGuiInputTextFlags.CallbackEdit) == 0)
+                {
+                    return 0;
+                }
+
+                if (data.HasSelection() || _promptWrapWidth < 80f)
+                {
+                    return 0;
+                }
+
+                for (int iter = 0; iter < 64; iter++)
+                {
+                    string text = data.Text;
+                    if (string.IsNullOrEmpty(text)) break;
+
+                    if (!TryFindOverflowBreak(text, _promptWrapWidth, out int charIndex, out bool replaceSpace))
+                    {
+                        break;
+                    }
+
+                    int bytePos = Encoding.UTF8.GetByteCount(text.Substring(0, charIndex));
+                    int prevCursor = data.CursorPos;
+
+                    if (replaceSpace)
+                    {
+                        data.DeleteChars(bytePos, 1);
+                        data.InsertChars(bytePos, "\n");
+                        data.CursorPos = Mathf.Clamp(prevCursor, 0, data.BufTextLen);
+                    }
+                    else
+                    {
+                        data.InsertChars(bytePos, "\n");
+                        int nextCursor = prevCursor >= bytePos ? prevCursor + 1 : prevCursor;
+                        data.CursorPos = Mathf.Clamp(nextCursor, 0, data.BufTextLen);
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return 0;
+        }
+
+        private static bool TryFindOverflowBreak(string text, float maxWidth, out int breakCharIndex, out bool replaceSpace)
+        {
+            breakCharIndex = -1;
+            replaceSpace = false;
+
+            int lineStart = 0;
+            while (lineStart < text.Length)
+            {
+                int nl = text.IndexOf('\n', lineStart);
+                int lineEnd = nl >= 0 ? nl : text.Length;
+                int lineLen = lineEnd - lineStart;
+
+                if (lineLen > 1)
+                {
+                    string line = text.Substring(lineStart, lineLen);
+                    if (ImGui.CalcTextSize(line, true).x > maxWidth)
+                    {
+                        int lastSpaceInFit = -1;
+                        int lastFittingOffset = 1;
+
+                        for (int offset = 1; offset <= lineLen; offset++)
+                        {
+                            string prefix = text.Substring(lineStart, offset);
+                            float w = ImGui.CalcTextSize(prefix, true).x;
+                            if (w <= maxWidth)
+                            {
+                                lastFittingOffset = offset;
+                                char c = text[lineStart + offset - 1];
+                                if (c == ' ' || c == '\t')
+                                {
+                                    lastSpaceInFit = lineStart + offset - 1;
+                                }
+                            }
+                            else
+                            {
+                                break;
+                            }
+                        }
+
+                        if (lastSpaceInFit > lineStart)
+                        {
+                            breakCharIndex = lastSpaceInFit;
+                            replaceSpace = true;
+                            return true;
+                        }
+
+                        // No space fit on this line — hard-break at last fitting character
+                        int hardBreak = lineStart + Math.Max(1, lastFittingOffset);
+                        if (hardBreak < lineEnd)
+                        {
+                            breakCharIndex = hardBreak;
+                            replaceSpace = false;
+                            return true;
+                        }
+                    }
+                }
+
+                if (nl < 0) break;
+                lineStart = nl + 1;
+            }
+
+            return false;
         }
 
         private void CancelActiveChat()
