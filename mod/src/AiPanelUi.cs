@@ -46,9 +46,11 @@ namespace StationeersAiMod
         private static readonly Vector4 ColStatusOk = new Vector4(0.30f, 0.86f, 0.48f, 1.00f);
         private static readonly Vector4 ColStatusWarn = new Vector4(0.95f, 0.74f, 0.28f, 1.00f);
         private static readonly Vector4 ColStatusErr = new Vector4(0.92f, 0.32f, 0.32f, 1.00f);
+        private static readonly string[] SpinnerFrames = { "|", "/", "-", "\\" };
         private static bool _blockingUguiClicks;
 
         private bool _busy;
+        private float _thinkingStartTime;
         private bool _companionReady;
         private bool _autoSyncedPedia;
         private bool _syncingPedia;
@@ -519,7 +521,7 @@ namespace StationeersAiMod
                 // --- Chat Transcript ---
                 if (ImGui.BeginChild("##aiChatScroll", new Vector2(0f, chatHeight), true))
                 {
-                    if (_messages.Count == 0)
+                    if (_messages.Count == 0 && !_busy)
                     {
                         ImGui.TextColored(ColTextMuted, "Open an IC10 editor or press F8. Ask for a script, bug fix, multi-chip system, or device lookup.");
                     }
@@ -533,6 +535,18 @@ namespace StationeersAiMod
                             {
                                 ImGui.Spacing();
                             }
+                        }
+
+                        if (_busy)
+                        {
+                            if (_messages.Count > 0) ImGui.Spacing();
+                            float elapsed = Mathf.Max(0f, Time.unscaledTime - _thinkingStartTime);
+                            int frameIdx = Mathf.FloorToInt(elapsed * 7f) % SpinnerFrames.Length;
+                            int dotCount = (Mathf.FloorToInt(elapsed * 2.5f) % 3) + 1;
+                            string dots = new string('.', dotCount);
+                            ImGui.TextColored(ColOrange, "[AI]");
+                            ImGui.SameLine();
+                            ImGui.TextColored(ColStatusWarn, $"[{SpinnerFrames[frameIdx]}] Thinking{dots} ({Mathf.FloorToInt(elapsed)}s)");
                         }
                     }
 
@@ -702,7 +716,10 @@ namespace StationeersAiMod
                 bool canSend = !_busy && !string.IsNullOrWhiteSpace(_promptText);
                 if (!canSend) ImGui.BeginDisabled(true);
                 ImGui.PushStyleColor(ImGuiCol.Button, ColOrange);
-                if (ImGui.Button(_busy ? "Thinking..." : "Send"))
+                string sendLabel = _busy
+                    ? $"Thinking {SpinnerFrames[Mathf.FloorToInt(Mathf.Max(0f, Time.unscaledTime - _thinkingStartTime) * 7f) % SpinnerFrames.Length]}##sendBtn"
+                    : "Send##sendBtn";
+                if (ImGui.Button(sendLabel))
                 {
                     string toSend = _promptText.Trim();
                     _promptText = "";
@@ -811,6 +828,7 @@ namespace StationeersAiMod
         private void SendPrompt(string prompt)
         {
             _busy = true;
+            _thinkingStartTime = Time.unscaledTime;
             AddMessage("user", prompt);
 
             GameContext ctx;

@@ -94,16 +94,16 @@ fn tool_definitions() -> Value {
             },
             {
                 "name": "propose_script",
-                "description": "Validate and submit a final IC10 script to the in-game UI for preview, Apply to Editor, and Save to Stationeers Library. For multi-chip systems, call this once per chip with a distinct title and description.",
+                "description": "Validate and submit a final IC10 script to the in-game UI for preview, Apply to Editor, and Save to Stationeers Library. Always give each script a clear, descriptive title (e.g. 'SolarDualAxisTracker', 'FurnaceAlloyMaster') and short description — never generic names like 'Chip 1' or 'Script'. For multi-chip systems, call this once per chip with distinct, related titles (e.g. 'FurnaceMaster', 'FurnaceIntake', 'FurnaceDisplay').",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "title": { "type": "string", "description": "Short script title for the IC10 library (e.g. 'SolarMaster'). Required when proposing multiple chips." },
-                        "description": { "type": "string", "description": "Short description stored with the script in the Stationeers IC10 library." },
+                        "title": { "type": "string", "description": "Descriptive, filesystem-safe script name for the Stationeers IC10 Library (e.g. 'SolarDualAxisTracker', 'AirlockMaster')." },
+                        "description": { "type": "string", "description": "Short 1-line description of what this chip controls and its pin/device setup." },
                         "code": { "type": "string", "description": "Final IC10 source code." },
                         "summary": { "type": "string", "description": "Short summary of what the script does." }
                     },
-                    "required": ["code"]
+                    "required": ["title", "code"]
                 }
             }
         ]

@@ -340,8 +340,27 @@ async fn internal_propose_script(
 
     let title = if !req.title.trim().is_empty() {
         req.title.trim().to_string()
+    } else if !req.summary.trim().is_empty() {
+        let derived: String = req
+            .summary
+            .split_whitespace()
+            .take(4)
+            .map(|w| {
+                let clean: String = w.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                let mut chars = clean.chars();
+                match chars.next() {
+                    Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect();
+        if derived.is_empty() {
+            format!("IC10_Script_{}", session.proposed_scripts.len() + 1)
+        } else {
+            derived
+        }
     } else {
-        format!("Chip {}", session.proposed_scripts.len() + 1)
+        format!("IC10_Script_{}", session.proposed_scripts.len() + 1)
     };
     let description = if !req.description.trim().is_empty() {
         req.description.trim().to_string()
