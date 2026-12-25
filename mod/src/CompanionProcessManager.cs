@@ -106,10 +106,23 @@ namespace StationeersAiMod
             }
 
             string pediaPath = Path.Combine(pluginDir, "stationpedia.json");
+            string scriptsDirArg = "";
+            try
+            {
+                var scriptsDir = StationSaveUtils.GetSavePathScriptsSubDir();
+                if (scriptsDir != null && !string.IsNullOrWhiteSpace(scriptsDir.FullName))
+                {
+                    scriptsDirArg = $" --scripts-dir \"{scriptsDir.FullName}\"";
+                }
+            }
+            catch
+            {
+            }
+
             var startInfo = new ProcessStartInfo
             {
                 FileName = exePath,
-                Arguments = $"serve --host 127.0.0.1 --port {port} --stationpedia-file \"{pediaPath}\"",
+                Arguments = $"serve --host 127.0.0.1 --port {port} --stationpedia-file \"{pediaPath}\"{scriptsDirArg}",
                 WorkingDirectory = pluginDir,
                 UseShellExecute = false,
                 CreateNoWindow = true,

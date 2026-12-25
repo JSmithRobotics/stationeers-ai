@@ -55,6 +55,12 @@ namespace StationeersAiMod
         private bool _fetchedModels;
         private bool _fetchedUsage;
         private bool _fetchingUsage;
+        private bool _showLibrary;
+        private bool _searchingLibrary;
+        private string _libraryQuery = "";
+        private readonly List<LibraryScriptItem> _libraryResults = new List<LibraryScriptItem>();
+        private int _libraryTotal;
+        private string _libraryError;
         private bool _loggedScaleMetrics;
         private readonly List<string> _availableModels = new List<string>();
         private UsageResponse _usage;
@@ -499,14 +505,16 @@ namespace StationeersAiMod
                 bool hasMultipleScripts = _proposedScripts.Count > 1;
 
                 float promptHeight = Mathf.Max(lineH * 3.4f, 64f * effectiveScale);
+                float libraryHeight = _showLibrary ? Mathf.Max(lineH * 8.0f, 145f * effectiveScale) : 0f;
+                float libraryReserve = _showLibrary ? (lineH + frameH + libraryHeight + 10f * effectiveScale) : 0f;
                 float codeBlockHeight = hasCode ? Mathf.Max(lineH * 8.5f, 130f * effectiveScale) : 0f;
                 float scriptTabsHeight = hasMultipleScripts ? (frameH + 4f * effectiveScale) : 0f;
                 float scriptDescHeight = (hasCode && !string.IsNullOrWhiteSpace(activeScript.Description)) ? lineH : 0f;
                 float codeReserve = hasCode ? (lineH + scriptTabsHeight + scriptDescHeight + codeBlockHeight + frameH + 10f * effectiveScale) : 0f;
-                float bottomReserve = codeReserve + lineH + promptHeight + frameH + 14f * effectiveScale;
+                float bottomReserve = libraryReserve + codeReserve + lineH + promptHeight + frameH + 14f * effectiveScale;
 
                 float availY = ImGui.GetContentRegionAvail().y;
-                float chatHeight = Mathf.Max(lineH * 5f, availY - bottomReserve);
+                float chatHeight = Mathf.Max(lineH * 4.5f, availY - bottomReserve);
 
                 // --- Chat Transcript ---
                 if (ImGui.BeginChild("##aiChatScroll", new Vector2(0f, chatHeight), true))
@@ -535,6 +543,12 @@ namespace StationeersAiMod
                     }
                 }
                 ImGui.EndChild();
+
+                // --- Collapsible IC10 Script Library Search ---
+                if (_showLibrary)
+                {
+                    DrawLibrarySection(libraryHeight, effectiveScale);
+                }
 
                 // --- Proposed IC10 Script(s) ---
                 if (hasCode)
@@ -714,6 +728,18 @@ namespace StationeersAiMod
                     SyncPedia();
                 }
                 if (!canSync) ImGui.EndDisabled();
+
+                ImGui.SameLine();
+                if (_showLibrary) ImGui.PushStyleColor(ImGuiCol.Button, ColOrange);
+                if (ImGui.Button("Library"))
+                {
+                    _showLibrary = !_showLibrary;
+                    if (_showLibrary && _companionReady && !_searchingLibrary)
+                    {
+                        SearchLibraryScripts();
+                    }
+                }
+                if (_showLibrary) ImGui.PopStyleColor();
 
                 ImGui.SameLine();
                 bool canReset = !_busy;
@@ -969,6 +995,109 @@ namespace StationeersAiMod
                 }
                 _usageError = null;
                 _usage = resp;
+            }));
+        }
+
+        private void DrawLibrarySection(float listHeight, float effectiveScale)
+        {
+            ImGui.TextColored(ColOrange, $"IC10 LIBRARY ({_libraryTotal})");
+
+            float availW = ImGui.GetContentRegionAvail().x;
+            float btnW = Mathf.Max(80f * effectiveScale, 72f);
+            ImGui.SetNextItemWidth(Mathf.Max(120f, availW - btnW - 12f * effectiveScale));
+            bool submitted = ImGui.InputText(
+                "##librarySearch",
+                ref _libraryQuery,
+                256,
+                ImGuiInputTextFlags.EnterReturnsTrue
+            );
+
+            ImGui.SameLine();
+            bool canSearch = _companionReady && !_searchingLibrary;
+            if (!canSearch) ImGui.BeginDisabled(true);
+            if (ImGui.Button(_searchingLibrary ? "..." : "Search##libSearchBtn") || (submitted && canSearch))
+            {
+                SearchLibraryScripts();
+            }
+            if (!canSearch) ImGui.EndDisabled();
+
+            if (ImGui.BeginChild("##libraryResultsScroll", new Vector2(0f, listHeight), true))
+            {
+                if (!string.IsNullOrEmpty(_libraryError))
+                {
+                    ImGui.TextColored(ColStatusErr, _libraryError);
+                }
+                else if (_searchingLibrary && _libraryResults.Count == 0)
+                {
+                    ImGui.TextColored(ColTextMuted, "Searching library...");
+                }
+                else if (_libraryResults.Count == 0)
+                {
+                    ImGui.TextColored(ColTextMuted, "No matching scripts found in Stationeers IC10 Library.");
+                }
+                else
+                {
+                    for (int i = 0; i < _libraryResults.Count; i++)
+                    {
+                        var item = _libraryResults[i];
+                        if (ImGui.Button($"Load##libLoad{i}"))
+                        {
+                            if (GameContextBridge.ApplyCode(item.Code))
+                            {
+                                AddMessage("mod", $"Loaded '{item.Title}' from library into editor.");
+                            }
+                            else
+                            {
+                                AddMessage("mod", "Open the IC10 editor first to load a script directly.");
+                            }
+                        }
+                        ImGui.SameLine();
+                        if (ImGui.Button($"View##libView{i}"))
+                        {
+                            _proposedScripts.Clear();
+                            _proposedScripts.Add(new ProposedScript
+                            {
+                                Title = item.Title,
+                                Description = item.Description,
+                                Code = item.Code
+                            });
+                            _selectedScriptIndex = 0;
+                        }
+                        ImGui.SameLine();
+                        ImGui.TextUnformatted($"{item.Title} ({item.LineCount}L)");
+                        if (!string.IsNullOrWhiteSpace(item.Description))
+                        {
+                            ImGui.SameLine();
+                            ImGui.TextColored(ColTextMuted, $"- {item.Description}");
+                        }
+                    }
+                }
+            }
+            ImGui.EndChild();
+        }
+
+        private void SearchLibraryScripts()
+        {
+            _searchingLibrary = true;
+            _libraryError = null;
+            StartCoroutine(_client.SearchLibrary(_libraryQuery, 30, true, (resp, err) =>
+            {
+                _searchingLibrary = false;
+                if (err != null)
+                {
+                    _libraryError = err;
+                    return;
+                }
+                _libraryResults.Clear();
+                if (resp != null && resp.Items != null)
+                {
+                    _libraryResults.AddRange(resp.Items);
+                    _libraryTotal = resp.Total;
+                }
+                else
+                {
+                    _libraryTotal = 0;
+                }
             }));
         }
 

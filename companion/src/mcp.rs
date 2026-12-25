@@ -1,5 +1,6 @@
 use crate::{
     guide::get_guide,
+    library::DEFAULT_LIBRARY_LIMIT,
     models::{ProposeScriptRequest, ProposeScriptResponse},
     pedia::{DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT},
     sim::{run_simulation, validate_limits, SimulationRequest},
@@ -76,6 +77,18 @@ fn tool_definitions() -> Value {
                         "offset": { "type": "integer", "default": 0, "minimum": 0 },
                         "limit": { "type": "integer", "default": 50, "minimum": 1, "maximum": 100 },
                         "prefix": { "type": "string", "description": "Optional case-insensitive filter on prefab_name or display name." }
+                    }
+                }
+            },
+            {
+                "name": "search_library",
+                "description": "Search and read IC10 scripts already saved in the player's Stationeers IC10 Library (by title, description, author, or code snippet). Pass an empty query to list all saved scripts.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "default": "", "description": "Case-insensitive search term (empty lists all saved scripts)." },
+                        "limit": { "type": "integer", "default": 15, "minimum": 1, "maximum": 50 },
+                        "include_code": { "type": "boolean", "default": true, "description": "Whether to include full IC10 source code in results." }
                     }
                 }
             },
@@ -236,6 +249,43 @@ async fn handle_tool_call(
                 Err(e) => tool_text(format!("Failed to reach companion server: {e}"), true),
             }
         }
+        "search_library" => {
+            let query = args
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(DEFAULT_LIBRARY_LIMIT);
+            let include_code = args
+                .get("include_code")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let url = format!("{base}/api/library");
+            match client
+                .get(&url)
+                .query(&[
+                    ("q", query.as_str()),
+                    ("limit", &limit.to_string()),
+                    ("include_code", if include_code { "true" } else { "false" }),
+                ])
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => match resp.text().await {
+                    Ok(body) => tool_text(body, false),
+                    Err(e) => tool_text(format!("Failed to read library response: {e}"), true),
+                },
+                Ok(resp) => tool_text(
+                    format!("Library search failed: HTTP {}", resp.status()),
+                    true,
+                ),
+                Err(e) => tool_text(format!("Failed to reach companion server: {e}"), true),
+            }
+        }
         "propose_script" => {
             let req: ProposeScriptRequest = match serde_json::from_value(args) {
                 Ok(r) => r,
@@ -376,7 +426,7 @@ mod tests {
         .await
         .expect("tools/list response");
         let tools = list["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
     }
 
     #[tokio::test]

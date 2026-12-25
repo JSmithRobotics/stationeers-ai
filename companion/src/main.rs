@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use stationeers_ai::{
     agent::AgyRunner,
+    library::default_scripts_dir,
     mcp::{run_stdio, McpConfig},
     pedia::{StationpediaStore, DEFAULT_SEARCH_LIMIT},
     server::{build_router, AppState},
@@ -34,6 +35,8 @@ enum Commands {
         #[arg(long, default_value = "stationpedia.json")]
         stationpedia_file: PathBuf,
         #[arg(long)]
+        scripts_dir: Option<PathBuf>,
+        #[arg(long)]
         model: Option<String>,
     },
     /// Read a simulation JSON request from stdin and write the result JSON to stdout.
@@ -64,6 +67,7 @@ async fn main() {
             host,
             port,
             stationpedia_file,
+            scripts_dir,
             model,
         } => {
             tracing_subscriber::fmt()
@@ -84,7 +88,11 @@ async fn main() {
                 stationpedia_file.clone(),
             )));
             let pedia_count = pedia.count();
-            let app = build_router(AppState::new(agent, pedia, self_url.clone()));
+            let resolved_scripts_dir = scripts_dir.unwrap_or_else(default_scripts_dir);
+            let app = build_router(
+                AppState::new(agent, pedia, self_url.clone())
+                    .with_scripts_dir(resolved_scripts_dir.clone()),
+            );
 
             let addr = format!("{host}:{port}");
             let listener = match tokio::net::TcpListener::bind(&addr).await {
@@ -95,9 +103,10 @@ async fn main() {
                 }
             };
             tracing::info!(
-                "stationeers-ai listening on {addr} (mcp bridge: {self_url}, stationpedia: {} entities from {})",
+                "stationeers-ai listening on {addr} (mcp bridge: {self_url}, stationpedia: {} entities from {}, library: {})",
                 pedia_count,
-                stationpedia_file.display()
+                stationpedia_file.display(),
+                resolved_scripts_dir.display()
             );
             if let Err(e) = axum::serve(listener, app).await {
                 eprintln!("Server error: {e}");

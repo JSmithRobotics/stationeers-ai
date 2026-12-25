@@ -1,5 +1,6 @@
 use crate::{
     agent::{AgentRunner, AgentTurnRequest},
+    library::{default_scripts_dir, search_library, LibrarySearchResponse, DEFAULT_LIBRARY_LIMIT},
     models::{
         ChatRequest, ChatResponse, GameContext, HealthResponse, ModelsResponse,
         ProposeScriptRequest, ProposeScriptResponse, ProposedScript, ResetSessionRequest,
@@ -18,7 +19,7 @@ use axum::{
     Json, Router,
 };
 use serde::Deserialize;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::RwLock;
 
 #[derive(Debug, Clone, Default)]
@@ -37,6 +38,7 @@ pub struct AppState {
     pub agent: Arc<dyn AgentRunner>,
     pub pedia: Arc<StationpediaStore>,
     pub self_url: String,
+    pub scripts_dir: PathBuf,
 }
 
 impl AppState {
@@ -50,7 +52,13 @@ impl AppState {
             agent,
             pedia,
             self_url,
+            scripts_dir: default_scripts_dir(),
         }
+    }
+
+    pub fn with_scripts_dir(mut self, scripts_dir: PathBuf) -> Self {
+        self.scripts_dir = scripts_dir;
+        self
     }
 }
 
@@ -59,6 +67,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/models", get(models))
         .route("/api/usage", get(usage))
+        .route("/api/library", get(library_search))
         .route("/api/simulate", post(simulate))
         .route("/api/stationpedia", get(stationpedia))
         .route("/api/stationpedia/list", get(stationpedia_list))
@@ -173,6 +182,37 @@ async fn usage(
     let resp = tokio::task::spawn_blocking(move || agent.get_usage())
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(resp))
+}
+
+#[derive(Debug, Deserialize)]
+struct LibraryQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default = "default_library_limit")]
+    limit: usize,
+    #[serde(default = "default_include_code")]
+    include_code: bool,
+}
+
+fn default_library_limit() -> usize {
+    DEFAULT_LIBRARY_LIMIT
+}
+
+fn default_include_code() -> bool {
+    true
+}
+
+async fn library_search(
+    State(state): State<AppState>,
+    Query(query): Query<LibraryQuery>,
+) -> Result<Json<LibrarySearchResponse>, (StatusCode, String)> {
+    let dir = state.scripts_dir.clone();
+    let resp = tokio::task::spawn_blocking(move || {
+        search_library(&dir, &query.q, query.limit, query.include_code)
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(resp))
 }
 
@@ -395,6 +435,7 @@ mod tests {
             agent,
             pedia: Arc::new(StationpediaStore::load_or_empty(None)),
             self_url: "http://127.0.0.1:8765".to_string(),
+            scripts_dir: default_scripts_dir(),
         });
 
         let resp = app

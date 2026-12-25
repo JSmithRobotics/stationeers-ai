@@ -92,6 +92,33 @@ namespace StationeersAiMod
             }
         }
 
+        public IEnumerator SearchLibrary(string query, int limit, bool includeCode, Action<LibrarySearchResponse, string> callback)
+        {
+            string q = Uri.EscapeDataString(query ?? "");
+            string url = Url($"/api/library?q={q}&limit={limit}&include_code={(includeCode ? "true" : "false")}");
+            using (var req = UnityWebRequest.Get(url))
+            {
+                req.timeout = 10;
+                yield return req.SendWebRequest();
+
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    callback?.Invoke(null, req.error);
+                    yield break;
+                }
+
+                try
+                {
+                    var resp = JsonConvert.DeserializeObject<LibrarySearchResponse>(req.downloadHandler.text);
+                    callback?.Invoke(resp, null);
+                }
+                catch (Exception e)
+                {
+                    callback?.Invoke(null, e.Message);
+                }
+            }
+        }
+
         public IEnumerator Simulate(SimulationRequest payload, Action<SimulationSummary, string> callback)
         {
             var json = JsonConvert.SerializeObject(payload);

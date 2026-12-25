@@ -81,6 +81,22 @@ namespace StationeersAiMod
         [JsonProperty("code")] public string Code { get; set; } = "";
     }
 
+    public class LibraryScriptItem
+    {
+        [JsonProperty("title")] public string Title { get; set; } = "";
+        [JsonProperty("description")] public string Description { get; set; } = "";
+        [JsonProperty("author")] public string Author { get; set; } = "";
+        [JsonProperty("line_count")] public int LineCount { get; set; }
+        [JsonProperty("code")] public string Code { get; set; } = "";
+    }
+
+    public class LibrarySearchResponse
+    {
+        [JsonProperty("scripts_dir")] public string ScriptsDir { get; set; } = "";
+        [JsonProperty("total")] public int Total { get; set; }
+        [JsonProperty("items")] public List<LibraryScriptItem> Items { get; set; } = new List<LibraryScriptItem>();
+    }
+
     public class PinInfo
     {
         [JsonProperty("pin")] public string Pin { get; set; }
