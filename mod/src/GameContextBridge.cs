@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using Assets.Scripts;
+using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Objects.Pipes;
@@ -14,20 +16,50 @@ using HarmonyLib;
 namespace StationeersAiMod
 {
     /// <summary>
-    /// Hooks Stationeers' IC10 editor (InputSourceCode) open/close events with Harmony and
-    /// reads/writes script text via InputSourceCode.Copy()/Paste() along with connected chip,
-    /// d0-d5 pins, and cable network devices from ProgrammableChipMotherboard.
+    /// Hooks Stationeers' IC10 editor (InputSourceCode) open/close events with Harmony,
+    /// reads/writes script text via InputSourceCode.Copy()/Paste(), inspects live IC10 housings
+    /// or devices pointed at with the player's crosshair, and reads connected d0-d5 pin states
+    /// plus DataCableNetwork devices.
     /// </summary>
     public static class GameContextBridge
     {
         private static readonly Stack<string> UndoStack = new Stack<string>();
         private static ManualLogSource _log;
 
+        private static CircuitHousing _inspectedHousing;
+        private static Thing _inspectedDevice;
+
+        // Curated high-signal LogicType fields read live from pinned or inspected devices.
+        private static readonly string[] LiveStateFieldNames =
+        {
+            "On", "Open", "Powered", "Error", "Mode", "Setting", "Activate", "Lock",
+            "Temperature", "Pressure", "Ratio", "Charge", "Maximum", "PowerActual",
+            "PowerPotential", "PowerGeneration", "PowerRequired", "Horizontal", "Vertical",
+            "SolarAngle", "Quantity", "Idle", "LineNumber", "Volume", "TotalMoles",
+            "Combustion", "RatioOxygen", "RatioCarbonDioxide", "RatioNitrogen",
+            "RatioVolatiles", "RatioPollutant", "ImportCount", "ExportCount"
+        };
+
+        private static readonly LogicType[] LiveStateLogicTypes = ResolveLiveStateLogicTypes();
+
         public static bool IsEditorOpen => IsEditorCurrentlyOpen();
         public static bool CanUndo => UndoStack.Count > 0;
 
         public static event Action EditorOpened;
         public static event Action EditorClosed;
+
+        private static LogicType[] ResolveLiveStateLogicTypes()
+        {
+            var resolved = new List<LogicType>();
+            for (int i = 0; i < LiveStateFieldNames.Length; i++)
+            {
+                if (Enum.TryParse(LiveStateFieldNames[i], out LogicType parsed) && parsed != LogicType.None)
+                {
+                    resolved.Add(parsed);
+                }
+            }
+            return resolved.ToArray();
+        }
 
         public static void ApplyHarmonyPatches(Harmony harmony, ManualLogSource log)
         {
@@ -63,6 +95,62 @@ namespace StationeersAiMod
             EditorClosed?.Invoke();
         }
 
+        /// <summary>
+        /// Snapshots whatever IC10 Housing or ILogicable device the player's crosshair is currently
+        /// pointing at (typically called right before opening the AI panel with F8).
+        /// </summary>
+        public static void CaptureLookedAtTarget()
+        {
+            try
+            {
+                Thing target = CursorManager.CursorThing ?? CursorManager.Instance?.FoundThing;
+                if (target == null)
+                {
+                    if (!IsEditorCurrentlyOpen())
+                    {
+                        _inspectedHousing = null;
+                        _inspectedDevice = null;
+                    }
+                    return;
+                }
+
+                if (target is CircuitHousing housing)
+                {
+                    _inspectedHousing = housing;
+                    _inspectedDevice = null;
+                    return;
+                }
+
+                if (target is ProgrammableChip chip)
+                {
+                    var parentHousing = GetMemberValue(chip, "CircuitHousing") as CircuitHousing;
+                    if (parentHousing != null)
+                    {
+                        _inspectedHousing = parentHousing;
+                        _inspectedDevice = null;
+                        return;
+                    }
+                }
+
+                if (target is ILogicable)
+                {
+                    _inspectedHousing = null;
+                    _inspectedDevice = target;
+                    return;
+                }
+
+                if (!IsEditorCurrentlyOpen())
+                {
+                    _inspectedHousing = null;
+                    _inspectedDevice = null;
+                }
+            }
+            catch (Exception e)
+            {
+                _log?.LogWarning($"CaptureLookedAtTarget failed: {e.Message}");
+            }
+        }
+
         private static bool IsEditorCurrentlyOpen()
         {
             try
@@ -81,13 +169,11 @@ namespace StationeersAiMod
         {
             var ctx = new GameContext();
             var editor = InputSourceCode.Instance;
-            if (editor == null)
-            {
-                return ctx;
-            }
 
-            if (IsEditorCurrentlyOpen())
+            // Priority 1: Live IC10 editor (Laptop or Computer)
+            if (editor != null && IsEditorCurrentlyOpen())
             {
+                ctx.Source = "editor";
                 try
                 {
                     ctx.Code = InputSourceCode.Copy() ?? "";
@@ -96,28 +182,81 @@ namespace StationeersAiMod
                 {
                     _log?.LogWarning($"InputSourceCode.Copy() failed: {e.Message}");
                 }
-            }
 
-            try
-            {
-                var pcm = editor.PCM;
-                if (pcm != null)
+                try
                 {
-                    if (string.IsNullOrEmpty(ctx.Code))
+                    var pcm = editor.PCM;
+                    if (pcm != null)
                     {
-                        var pcmCode = pcm.GetSourceCode();
-                        if (!string.IsNullOrEmpty(pcmCode))
+                        if (string.IsNullOrEmpty(ctx.Code))
                         {
-                            ctx.Code = pcmCode;
+                            var pcmCode = pcm.GetSourceCode();
+                            if (!string.IsNullOrEmpty(pcmCode))
+                            {
+                                ctx.Code = pcmCode;
+                            }
                         }
-                    }
 
-                    ReadMotherboardContext(pcm, ctx);
+                        ReadMotherboardContext(pcm, ctx);
+                    }
                 }
+                catch (Exception e)
+                {
+                    _log?.LogWarning($"Failed to inspect ProgrammableChipMotherboard context: {e.Message}");
+                }
+
+                return ctx;
             }
-            catch (Exception e)
+
+            // Priority 2: IC10 Housing pointed at with crosshair
+            if (_inspectedHousing != null)
             {
-                _log?.LogWarning($"Failed to inspect ProgrammableChipMotherboard context: {e.Message}");
+                ctx.Source = "looked_at_housing";
+                try
+                {
+                    PopulateFromHousing(_inspectedHousing, ctx, includeChipCode: true);
+                }
+                catch (Exception e)
+                {
+                    _log?.LogWarning($"Failed to inspect pointed IC Housing: {e.Message}");
+                }
+                return ctx;
+            }
+
+            // Priority 3: Any other ILogicable device pointed at with crosshair
+            if (_inspectedDevice != null)
+            {
+                ctx.Source = "looked_at_device";
+                try
+                {
+                    string displayName = GetMemberValue(_inspectedDevice, "DisplayName")?.ToString() ?? _inspectedDevice.name;
+                    string prefabName = GetMemberValue(_inspectedDevice, "PrefabName")?.ToString() ?? "";
+                    int prefabHash = GetMemberValue(_inspectedDevice, "PrefabHash") is int h ? h : 0;
+
+                    ctx.ChipName = string.IsNullOrEmpty(prefabName) ? displayName : $"{displayName} ({prefabName})";
+                    if (_inspectedDevice is ILogicable logicable)
+                    {
+                        var state = ReadLiveDeviceState(logicable);
+                        foreach (var kv in state)
+                        {
+                            ctx.HousingState[kv.Key] = kv.Value;
+                        }
+                        ctx.Pins.Add(new PinInfo
+                        {
+                            Pin = "target",
+                            Name = displayName,
+                            PrefabName = prefabName,
+                            PrefabHash = prefabHash,
+                            Fields = state
+                        });
+                    }
+                    ReadNetworkDevices(_inspectedDevice, ctx.NetworkDevices);
+                }
+                catch (Exception e)
+                {
+                    _log?.LogWarning($"Failed to inspect pointed device: {e.Message}");
+                }
+                return ctx;
             }
 
             return ctx;
@@ -251,20 +390,61 @@ namespace StationeersAiMod
             return clean;
         }
 
+        private static void PopulateFromHousing(CircuitHousing housing, GameContext ctx, bool includeChipCode)
+        {
+            var displayName = GetMemberValue(housing, "DisplayName")?.ToString();
+            if (!string.IsNullOrEmpty(displayName))
+            {
+                ctx.ChipName = displayName;
+            }
+
+            if (housing is ILogicable housingLogic)
+            {
+                var hState = ReadLiveDeviceState(housingLogic);
+                foreach (var kv in hState)
+                {
+                    ctx.HousingState[kv.Key] = kv.Value;
+                }
+            }
+
+            ReadHousingPins(housing, ctx.Pins);
+
+            var chip = GetMemberValue(housing, "ProgrammableChip") as ProgrammableChip;
+            if (chip != null)
+            {
+                ReadChipErrors(chip, ctx);
+                if (includeChipCode && string.IsNullOrEmpty(ctx.Code))
+                {
+                    try
+                    {
+                        var chipCode = chip.GetSourceCode();
+                        if (!string.IsNullOrEmpty(chipCode))
+                        {
+                            ctx.Code = chipCode;
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
+            ReadNetworkDevices(housing, ctx.NetworkDevices);
+        }
+
         private static void ReadMotherboardContext(ProgrammableChipMotherboard pcm, GameContext ctx)
         {
             var holder = FindSelectedCircuitHolder(pcm);
-            if (holder != null)
+            if (holder is CircuitHousing housing)
+            {
+                PopulateFromHousing(housing, ctx, includeChipCode: false);
+            }
+            else if (holder != null)
             {
                 var displayName = GetMemberValue(holder, "DisplayName")?.ToString();
                 if (!string.IsNullOrEmpty(displayName))
                 {
                     ctx.ChipName = displayName;
-                }
-
-                if (holder is CircuitHousing housing)
-                {
-                    ReadHousingPins(housing, ctx.Pins);
                 }
 
                 var chip = GetMemberValue(holder, "ProgrammableChip") as ProgrammableChip;
@@ -321,6 +501,18 @@ namespace StationeersAiMod
                 ctx.ChipName = string.IsNullOrEmpty(ctx.ChipName) ? chipName : $"{ctx.ChipName} ({chipName})";
             }
 
+            try
+            {
+                double lineNum = chip.LineNumber;
+                if (!double.IsNaN(lineNum) && !double.IsInfinity(lineNum))
+                {
+                    ctx.HousingState["LineNumber"] = Math.Round(lineNum, 0);
+                }
+            }
+            catch
+            {
+            }
+
             if (chip.CompilationError)
             {
                 if (GetMemberValue(chip, "CompileErrorLineNumber") is ushort compileLine)
@@ -361,21 +553,49 @@ namespace StationeersAiMod
                     Pin = $"d{i}",
                     Name = displayName,
                     PrefabName = prefabName,
-                    PrefabHash = prefabHash
+                    PrefabHash = prefabHash,
+                    Fields = ReadLiveDeviceState(dev)
                 });
             }
+        }
+
+        private static Dictionary<string, double> ReadLiveDeviceState(ILogicable dev)
+        {
+            var result = new Dictionary<string, double>();
+            if (dev == null) return result;
+
+            for (int i = 0; i < LiveStateLogicTypes.Length; i++)
+            {
+                var lt = LiveStateLogicTypes[i];
+                try
+                {
+                    if (!dev.CanLogicRead(lt)) continue;
+                    double val = dev.GetLogicValue(lt);
+                    if (double.IsNaN(val) || double.IsInfinity(val)) continue;
+                    result[lt.ToString()] = Math.Round(val, 3);
+                }
+                catch
+                {
+                }
+            }
+
+            return result;
         }
 
         private static void ReadNetworkDevices(object holderOrComputer, List<NetworkDeviceInfo> target)
         {
             if (holderOrComputer == null) return;
             var parentObj = GetMemberValue(holderOrComputer, "Parent") ?? holderOrComputer;
-            var network = GetMemberValue(parentObj, "DataNetwork")
+            var network = GetMemberValue(parentObj, "DataCableNetwork")
+                          ?? GetMemberValue(parentObj, "InputNetwork1")
+                          ?? GetMemberValue(parentObj, "DataNetwork")
                           ?? GetMemberValue(parentObj, "CableNetwork")
                           ?? GetMemberValue(parentObj, "Network");
             if (network == null) return;
 
-            var listObj = GetMemberValue(network, "AllDevices")
+            var listObj = GetMemberValue(network, "DataDeviceList")
+                          ?? GetMemberValue(network, "DeviceList")
+                          ?? GetMemberValue(network, "AllDevices")
                           ?? GetMemberValue(network, "Devices");
             if (!(listObj is IEnumerable devices)) return;
 

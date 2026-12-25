@@ -59,9 +59,37 @@ impl AgyRunner {
         } else {
             ctx.pins
                 .iter()
-                .map(|p| format!("{}={} ({})", p.pin, p.name, p.prefab_name))
+                .map(|p| {
+                    if p.fields.is_empty() {
+                        format!("{}={} ({})", p.pin, p.name, p.prefab_name)
+                    } else {
+                        let state = p
+                            .fields
+                            .iter()
+                            .map(|(k, v)| format!("{k}={v}"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("{}={} ({}) [{}]", p.pin, p.name, p.prefab_name, state)
+                    }
+                })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join("; ")
+        };
+        let housing_state = if ctx.housing_state.is_empty() {
+            String::new()
+        } else {
+            let pairs = ctx
+                .housing_state
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Housing/Device live state: {pairs}\n")
+        };
+        let source_line = if ctx.source.is_empty() {
+            String::new()
+        } else {
+            format!("Context source: {}\n", ctx.source)
         };
         let net = if ctx.network_devices.is_empty() {
             "none reported".to_string()
@@ -89,8 +117,11 @@ impl AgyRunner {
                  Hard Stationeers IC10 limits: max 128 lines, max 52 UTF-8 bytes per line, max 4096 total bytes, max 512 ops per tick.\n\
                  Quick cheat sheet: Temperature is Kelvin (`C + 273.15`), Pressure is kPa (`1 MPa = 1000 kPa`), always `yield` in main loops, prefer branchless `select`/`sgt`/`slt` where clean.\n\
                  Style: write clean, human-readable IC10 whenever the 128-line / 52-byte / 4096-byte budgets allow — always prefer `HASH(\"PrefabName\")` and `HASH(\"DeviceName\")` over raw integer hashes (define `define H_FOO HASH(\"...\")` at the top when needed to stay under 52 bytes/line), give pins and registers meaningful `alias` names, use `define` for thresholds/constants, and include brief `#` section comments. Only compact/golf if necessary to fit the limits.\n\
+                 Device wiring & batching: when connected `d0`-`d5` pins or live device states are provided (e.g. from a wired Computer or pointing at an IC Housing in-world), use those exact pins and live readings for debugging and `simulate_ic10`. When no pins are reported (e.g. drafting on a Laptop or designing a new setup), proactively suggest a clean `d0`-`d5` screw-pin assignment for unique single devices (clearly documented in top `#` comments and your reply), and use batch instructions (`lb`/`sb` or named `lbn`/`sbn` with `HASH(...)`) for multitudes of identical devices like solar panels, Harvies, grow lights, batteries, vents, coolers, heaters, or displays.\n\
                  Workflow: use `get_game_context` if needed, call `search_library` to inspect the player's existing saved IC10 scripts, call `get_ic10_guide` for tested IC10 patterns, call `lookup_stationpedia` to check exact prefab hashes and readable/writable LogicType/LogicSlotType fields for any device you reference, draft IC10, test it with `simulate_ic10` using realistic mock devices, fix any errors, and finish by calling `propose_script` with a clear, descriptive `title` (e.g. `SolarDualAxisTracker`, `GreenhouseAtmoControl` — never generic names like `Chip 1` or `Script`) and a concise `description`. For multi-chip systems, call `propose_script` once per chip using a shared prefix + role (e.g. `FurnaceMaster`, `FurnaceIntake`, `FurnaceDisplay`) so all chips save cleanly together in the player's Stationeers IC10 Library.\n\n\
+                 {source_line}\
                  Chip: {chip_name}\n\
+                 {housing_state}\
                  Pins: {pins}\n\
                  Network devices: {net}\n\
                  {err_line}\n\
@@ -101,7 +132,9 @@ impl AgyRunner {
         } else {
             format!(
                 "[Updated game context]\n\
+                 {source_line}\
                  Chip: {chip_name}\n\
+                 {housing_state}\
                  Pins: {pins}\n\
                  Network devices: {net}\n\
                  {err_line}\n\

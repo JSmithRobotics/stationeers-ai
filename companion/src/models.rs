@@ -1,5 +1,6 @@
 use crate::sim::SimulationResult;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 fn default_session_id() -> String {
     "default".to_string()
@@ -87,6 +88,8 @@ pub struct PinInfo {
     pub prefab_name: String,
     #[serde(default)]
     pub prefab_hash: i32,
+    #[serde(default)]
+    pub fields: BTreeMap<String, f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -104,6 +107,8 @@ pub struct NetworkDeviceInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameContext {
     #[serde(default)]
+    pub source: String,
+    #[serde(default)]
     pub code: String,
     #[serde(default)]
     pub chip_name: String,
@@ -111,6 +116,8 @@ pub struct GameContext {
     pub error_line: i32,
     #[serde(default)]
     pub error_message: String,
+    #[serde(default)]
+    pub housing_state: BTreeMap<String, f64>,
     #[serde(default)]
     pub pins: Vec<PinInfo>,
     #[serde(default)]
@@ -120,10 +127,12 @@ pub struct GameContext {
 impl Default for GameContext {
     fn default() -> Self {
         Self {
+            source: String::new(),
             code: String::new(),
             chip_name: String::new(),
             error_line: -1,
             error_message: String::new(),
+            housing_state: BTreeMap::new(),
             pins: Vec::new(),
             network_devices: Vec::new(),
         }

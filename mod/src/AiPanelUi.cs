@@ -258,6 +258,8 @@ namespace StationeersAiMod
             if (_window == null) return;
             if (visible && !_window.IsShowing)
             {
+                GameContextBridge.CaptureLookedAtTarget();
+                _nextContextRefresh = 0f;
                 ImGuiWindowManager.Open(_window);
             }
             else if (!visible && _window.IsShowing)
@@ -1203,7 +1205,7 @@ namespace StationeersAiMod
                 try
                 {
                     _cachedEditorOpen = GameContextBridge.IsEditorOpen;
-                    _cachedContext = _cachedEditorOpen ? GameContextBridge.CaptureContext() : null;
+                    _cachedContext = GameContextBridge.CaptureContext();
                 }
                 catch
                 {
@@ -1215,16 +1217,20 @@ namespace StationeersAiMod
             ImGui.TextColored(ColOrange, "CTX");
             ImGui.SameLine();
 
-            if (!_cachedEditorOpen || _cachedContext == null)
+            if (_cachedContext == null || string.IsNullOrEmpty(_cachedContext.Source))
             {
-                ImGui.TextColored(ColTextMuted, "No IC10 editor open");
+                ImGui.TextColored(ColTextMuted, "No editor or housing (point at IC Housing + F8, or open IC10 editor)");
                 return;
             }
+
+            string sourceTag = _cachedContext.Source == "editor"
+                ? "[EDITOR]"
+                : (_cachedContext.Source == "looked_at_housing" ? "[HOUSING]" : "[DEVICE]");
 
             string code = _cachedContext.Code ?? "";
             int lines = string.IsNullOrEmpty(code) ? 0 : code.Split('\n').Length;
             int bytes = string.IsNullOrEmpty(code) ? 0 : Encoding.UTF8.GetByteCount(code.Replace("\r\n", "\n"));
-            string chipLabel = string.IsNullOrWhiteSpace(_cachedContext.ChipName) ? "IC10 Editor" : _cachedContext.ChipName;
+            string chipLabel = string.IsNullOrWhiteSpace(_cachedContext.ChipName) ? "IC10" : _cachedContext.ChipName;
             int pinCount = _cachedContext.Pins != null ? _cachedContext.Pins.Count : 0;
             int netCount = 0;
             if (_cachedContext.NetworkDevices != null)
@@ -1235,19 +1241,43 @@ namespace StationeersAiMod
                 }
             }
 
-            ImGui.TextColored(ColTextMuted, $"{chipLabel} | {lines}L ({bytes}/4096B) | {pinCount} pins | {netCount} net");
+            string summary = _cachedContext.Source == "looked_at_device"
+                ? $"{sourceTag} {chipLabel} | {(_cachedContext.HousingState != null ? _cachedContext.HousingState.Count : 0)} fields | {netCount} net"
+                : $"{sourceTag} {chipLabel} | {lines}L ({bytes}/4096B) | {pinCount} pins | {netCount} net";
+
+            ImGui.TextColored(ColTextMuted, summary);
             if (ImGui.IsItemHovered())
             {
                 var tip = new StringBuilder();
-                tip.AppendLine($"Chip: {chipLabel}");
-                tip.AppendLine($"Script: {lines}/128 lines, {bytes}/4096 bytes");
+                tip.AppendLine($"Source: {_cachedContext.Source}");
+                tip.AppendLine($"Target: {chipLabel}");
+                if (_cachedContext.Source != "looked_at_device")
+                {
+                    tip.AppendLine($"Script: {lines}/128 lines, {bytes}/4096 bytes");
+                }
+                if (_cachedContext.HousingState != null && _cachedContext.HousingState.Count > 0)
+                {
+                    var hs = new List<string>();
+                    foreach (var kv in _cachedContext.HousingState)
+                    {
+                        hs.Add($"{kv.Key}={kv.Value}");
+                    }
+                    tip.AppendLine("Live state: " + string.Join(", ", hs));
+                }
                 if (pinCount > 0)
                 {
                     tip.AppendLine("Pins:");
                     for (int i = 0; i < _cachedContext.Pins.Count; i++)
                     {
                         var p = _cachedContext.Pins[i];
-                        tip.AppendLine($"  {p.Pin}: {p.Name} ({p.PrefabName})");
+                        string fieldText = "";
+                        if (p.Fields != null && p.Fields.Count > 0)
+                        {
+                            var fl = new List<string>();
+                            foreach (var kv in p.Fields) fl.Add($"{kv.Key}={kv.Value}");
+                            fieldText = " [" + string.Join(", ", fl) + "]";
+                        }
+                        tip.AppendLine($"  {p.Pin}: {p.Name} ({p.PrefabName}){fieldText}");
                     }
                 }
                 if (_cachedContext.NetworkDevices != null && _cachedContext.NetworkDevices.Count > 0)

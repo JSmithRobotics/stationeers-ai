@@ -103,6 +103,7 @@ namespace StationeersAiMod
         [JsonProperty("name")] public string Name { get; set; }
         [JsonProperty("prefab_name")] public string PrefabName { get; set; }
         [JsonProperty("prefab_hash")] public int PrefabHash { get; set; }
+        [JsonProperty("fields")] public Dictionary<string, double> Fields { get; set; } = new Dictionary<string, double>();
     }
 
     public class NetworkDeviceInfo
@@ -115,10 +116,12 @@ namespace StationeersAiMod
 
     public class GameContext
     {
+        [JsonProperty("source")] public string Source { get; set; } = "";
         [JsonProperty("code")] public string Code { get; set; } = "";
         [JsonProperty("chip_name")] public string ChipName { get; set; } = "IC Housing";
         [JsonProperty("error_line")] public int ErrorLine { get; set; } = -1;
         [JsonProperty("error_message")] public string ErrorMessage { get; set; } = "";
+        [JsonProperty("housing_state")] public Dictionary<string, double> HousingState { get; set; } = new Dictionary<string, double>();
         [JsonProperty("pins")] public List<PinInfo> Pins { get; set; } = new List<PinInfo>();
         [JsonProperty("network_devices")] public List<NetworkDeviceInfo> NetworkDevices { get; set; } = new List<NetworkDeviceInfo>();
     }
